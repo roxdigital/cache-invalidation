@@ -8,6 +8,8 @@ use Illuminate\Console\Command;
 use RoxDigital\CacheInvalidation\CachedUrls;
 use RoxDigital\CacheInvalidation\Graph\DependencyGraph;
 use RoxDigital\CacheInvalidation\Graph\NullGraph;
+use RoxDigital\CacheInvalidation\Support\Coverage;
+use RoxDigital\CacheInvalidation\Support\Sites;
 use Statamic\StaticCaching\Cacher;
 use Statamic\StaticCaching\Cachers\NullCacher;
 use Throwable;
@@ -41,7 +43,7 @@ final class DoctorCommand extends Command
         'taxonomy_urls',
     ];
 
-    public function handle(DependencyGraph $graph, CachedUrls $cached, Cacher $cacher): int
+    public function handle(DependencyGraph $graph, CachedUrls $cached, Cacher $cacher, Coverage $coverage): int
     {
         $failed = false;
 
@@ -106,7 +108,23 @@ final class DoctorCommand extends Command
             true,
         );
 
+        $this->reportCoverage($coverage);
+
+        if (Sites::scoping()) {
+            $this->check('Sites', count(Sites::handles()).', list tags scoped per site', true);
+        }
+
         $this->line('');
+
+        if (! $coverage->complete()) {
+            $this->components->warn(
+                'Not tracked: '.collect($coverage->gaps())->map(fn (string $class, string $type): string => "{$type} ({$class})")->implode(', ')
+                .'. These are bound to a class the addon does not recognise, so their reads cannot be observed. '
+                .'Every cached page is recorded as depending on everything until that changes: invalidation stays '
+                .'correct, but every save clears the whole cache.'
+            );
+            $this->line('');
+        }
 
         if ($obsolete = array_values(array_filter(
             self::OBSOLETE_KEYS,
@@ -128,6 +146,20 @@ final class DoctorCommand extends Command
         $this->components->info('Cache invalidation is ready.');
 
         return self::SUCCESS;
+    }
+
+    /**
+     * One line per content type, naming the driver it is observed through.
+     */
+    private function reportCoverage(Coverage $coverage): void
+    {
+        foreach ($coverage->drivers() as $type => $driver) {
+            $this->check('Tracking '.$type, $driver === 'eloquent' ? 'eloquent driver' : 'flat files', true);
+        }
+
+        foreach ($coverage->gaps() as $type => $class) {
+            $this->check('Tracking '.$type, 'not tracked: '.class_basename($class), false);
+        }
     }
 
     private function check(string $label, string $value, bool $ok): void

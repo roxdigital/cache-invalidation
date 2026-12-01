@@ -4,25 +4,23 @@ declare(strict_types=1);
 
 namespace RoxDigital\CacheInvalidation\Recording;
 
+use RoxDigital\CacheInvalidation\Recording\Query\WhereClauses;
 use Statamic\Assets\QueryBuilder;
 use Statamic\Contracts\Assets\AssetContainer;
+use Statamic\Facades\AssetContainer as AssetContainers;
 use Statamic\Stache\Stores\Store;
 
 /**
- * The asset equivalent of TrackingEntryQueryBuilder. Same two hooks, same reasons.
+ * The asset equivalent of TrackingEntryQueryBuilder, for the Stache driver. Same
+ * two hooks, same reasons; what is recorded is decided in RecordsAssetReads.
  *
- * This is the path the assets fieldtype takes: Assets::augment() runs
- * `$container->queryAssets()->whereIn('path', $values)`, so an image field on a
- * page lands here as an item lookup and records only the assets it shows.
- *
- * Only getItems() records item tags, and only for assets that are actually
- * returned. Building an asset is cheap and does not read its meta, so nothing here
- * adds work to the render beyond the tag itself.
+ * Building an asset is cheap and does not read its meta, so nothing here adds
+ * work to the render beyond the tag itself.
  */
 final class TrackingAssetQueryBuilder extends QueryBuilder
 {
     use AppliesInheritedScopes;
-    use DetectsItemLookups;
+    use RecordsAssetReads;
 
     public function __construct(
         Store $store,
@@ -33,44 +31,56 @@ final class TrackingAssetQueryBuilder extends QueryBuilder
 
     public function getFilteredKeys()
     {
-        // Resolved before the parent runs, which throws when no container was
-        // given — there is then nothing to record either.
-        if (! $this->isItemLookup() && ($handle = $this->containerHandle()) !== null) {
-            $this->recorder->assetContainer($handle);
-        }
+        $this->recordAssetScope();
 
         return parent::getFilteredKeys();
+    }
+
+    public function pluck($column, $key = null)
+    {
+        $this->recordAssetScope(itemsFollow: false);
+
+        return parent::pluck($column, $key);
+    }
+
+    public function count()
+    {
+        $this->recordAssetScope(itemsFollow: false);
+
+        return parent::count();
     }
 
     protected function getItems($keys)
     {
         $items = parent::getItems($keys);
 
-        $this->recorder->assets($items->map->id());
+        $this->recordAssetItems($items);
 
         return $items;
     }
 
-    /**
-     * An asset is identified by its path within the container, which is the
-     * column the fieldtype queries. where('container', ...) never lands in
-     * $wheres — the parent intercepts it — so it cannot be mistaken for one.
-     *
-     * @return list<string>
-     */
-    protected function identifyingColumns(): array
+    protected function recorder(): DependencyRecorder
     {
-        return ['id', 'path'];
+        return $this->recorder;
     }
 
-    private function containerHandle(): ?string
+    protected function assetWheres(): WhereClauses
+    {
+        return WhereClauses::of($this->wheres);
+    }
+
+    /**
+     * where('container', ...) never lands in $wheres — the parent intercepts it.
+     * A query without one throws in the parent, so there is nothing to record.
+     */
+    protected function queriedContainers(): array
     {
         $container = $this->container;
 
         if ($container instanceof AssetContainer) {
-            return (string) $container->handle();
+            return [(string) $container->handle()];
         }
 
-        return is_string($container) && $container !== '' ? $container : null;
+        return is_string($container) && $container !== '' ? [$container] : [];
     }
 }

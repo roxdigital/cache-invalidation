@@ -24,6 +24,16 @@ abstract class SqlGraph implements DependencyGraph
      */
     private const CHUNK = 500;
 
+    /**
+     * The database driver's tag column is a 191-character string, the longest
+     * MySQL can index under utf8mb4. An asset tag carries a full path and can
+     * exceed it, and in strict mode the insert then fails, the URL stays
+     * untracked, and every save clears it. Longer tags are stored as a hash
+     * instead — on write and on lookup alike, so they still match — on every
+     * driver, so the graph is portable between them.
+     */
+    private const MAX_TAG_LENGTH = 191;
+
     abstract protected function connection(): ConnectionInterface;
 
     abstract protected function table(): string;
@@ -170,9 +180,9 @@ abstract class SqlGraph implements DependencyGraph
      */
     private function normalize(array $tags): array
     {
-        return array_values(array_unique(array_filter(
-            $tags,
-            static fn (string $tag): bool => $tag !== '',
+        return array_values(array_unique(array_map(
+            static fn (string $tag): string => strlen($tag) > self::MAX_TAG_LENGTH ? 'sha1:'.sha1($tag) : $tag,
+            array_filter($tags, static fn (string $tag): bool => $tag !== ''),
         )));
     }
 }

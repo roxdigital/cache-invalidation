@@ -22,26 +22,19 @@ use Statamic\Assets\AssetRepository;
  */
 class TrackingAssetRepository extends AssetRepository
 {
+    use RecordsAssetLookups;
+
     public function __construct(
         private readonly DependencyRecorder $recorder,
     ) {}
 
     public function findById(string $id)
     {
-        return $this->record(parent::findById($id));
+        return $this->recordLookup(fn () => parent::findById($id));
     }
 
     public function findByUrl(string $url)
     {
-        return $this->record(parent::findByUrl($url));
-    }
-
-    private function record(mixed $asset): mixed
-    {
-        if ($asset !== null) {
-            $this->recorder->assets([$asset->id()]);
-        }
-
-        return $asset;
+        return $this->recordLookup(fn () => parent::findByUrl($url));
     }
 }

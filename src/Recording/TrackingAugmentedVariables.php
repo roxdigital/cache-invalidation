@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace RoxDigital\CacheInvalidation\Recording;
 
+use RoxDigital\CacheInvalidation\Support\Sites;
+use RoxDigital\CacheInvalidation\Tag;
 use Statamic\Fields\Value;
 use Statamic\Globals\AugmentedVariables;
 
@@ -29,6 +31,7 @@ final class TrackingAugmentedVariables extends AugmentedVariables
         mixed $data,
         private readonly DependencyRecorder $recorder,
         private readonly string $handle,
+        private readonly ?string $locale = null,
     ) {
         parent::__construct($data);
     }
@@ -36,7 +39,10 @@ final class TrackingAugmentedVariables extends AugmentedVariables
     public function get($handle): Value
     {
         if ($this->handle !== '') {
-            $this->recorder->globalSet($this->handle);
+            // A set's variables belong to one site, so on a multisite install a
+            // read depends on that site's values only. See TagResolver for how a
+            // save reaches the sites that inherit from it.
+            $this->recorder->add(...Sites::recorded(Tag::globalSet($this->handle), $this->locale === null ? null : [$this->locale]));
         }
 
         return parent::get($handle);

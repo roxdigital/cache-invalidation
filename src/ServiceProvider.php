@@ -26,17 +26,26 @@ use RoxDigital\CacheInvalidation\Graph\NullGraph;
 use RoxDigital\CacheInvalidation\Graph\SqliteGraph;
 use RoxDigital\CacheInvalidation\Http\AddCacheTagsHeader;
 use RoxDigital\CacheInvalidation\Invalidation\GraphInvalidator;
+use RoxDigital\CacheInvalidation\Fragments\BladeCacheDirective;
+use RoxDigital\CacheInvalidation\Fragments\FragmentCache;
+use RoxDigital\CacheInvalidation\Fragments\TrackingCacheTag;
+use RoxDigital\CacheInvalidation\Invalidation\SiteAwareInvalidate;
+use RoxDigital\CacheInvalidation\Invalidation\UriChanges;
 use RoxDigital\CacheInvalidation\Recording\DependencyRecorder;
+use RoxDigital\CacheInvalidation\Recording\Eloquent;
 use RoxDigital\CacheInvalidation\Recording\TrackingAssetQueryBuilder;
 use RoxDigital\CacheInvalidation\Recording\TrackingAssetRepository;
 use RoxDigital\CacheInvalidation\Recording\TrackingEntryQueryBuilder;
 use RoxDigital\CacheInvalidation\Recording\TrackingEntryRepository;
 use RoxDigital\CacheInvalidation\Recording\TrackingFormRepository;
 use RoxDigital\CacheInvalidation\Recording\TrackingNavigationRepository;
+use RoxDigital\CacheInvalidation\Recording\TrackingChildrenTag;
 use RoxDigital\CacheInvalidation\Recording\TrackingNavTag;
+use RoxDigital\CacheInvalidation\Recording\TrackingStructureTag;
 use RoxDigital\CacheInvalidation\Recording\TrackingNavTreeRepository;
 use RoxDigital\CacheInvalidation\Recording\TrackingTermRepository;
 use RoxDigital\CacheInvalidation\Recording\TrackingVariables;
+use RoxDigital\CacheInvalidation\Support\Coverage;
 use Statamic\Assets\QueryBuilder as AssetQueryBuilder;
 use Statamic\Contracts\Assets\AssetRepository as AssetRepositoryContract;
 use Statamic\Contracts\Assets\QueryBuilder as AssetQueryBuilderContract;
@@ -47,6 +56,7 @@ use Statamic\Contracts\Globals\Variables as VariablesContract;
 use Statamic\Contracts\Structures\NavigationRepository as NavigationRepositoryContract;
 use Statamic\Contracts\Structures\NavTreeRepository as NavTreeRepositoryContract;
 use Statamic\Contracts\Taxonomies\TermRepository as TermRepositoryContract;
+use Statamic\Events\EntrySaving;
 use Statamic\Events\StaticCacheCleared;
 use Statamic\Facades\StaticCache;
 use Statamic\Providers\AddonServiceProvider;
@@ -54,8 +64,10 @@ use Statamic\Stache\Query\EntryQueryBuilder;
 use Statamic\Stache\Stache;
 use Statamic\Stache\Stores\Store;
 use Statamic\Statamic;
+use Statamic\Tags\Cache as CacheTag;
 use Statamic\Tags\Nav as NavTag;
 use Statamic\StaticCaching\Cachers\Writer;
+use Statamic\StaticCaching\Invalidate;
 use Statamic\StaticCaching\StaticCacheManager;
 
 class ServiceProvider extends AddonServiceProvider
@@ -110,8 +122,32 @@ class ServiceProvider extends AddonServiceProvider
         }
 
         $this->registerReadRecorders();
+        $this->registerFragmentCaching();
+
+        // Synchronous, before the repository writes: by the time the queued
+        // invalidation runs, neither driver still knows the stored slug or
+        // origin. See UriChanges.
+        Event::listen(EntrySaving::class, [UriChanges::class, 'rememberStoredState']);
 
         Blade::directive('cachetags', CacheTagsDirective::compile(...));
+    }
+
+    /**
+     * A fragment served from cache reads nothing, so without this a page built
+     * around one is recorded without the fragment's dependencies. See
+     * FragmentCache.
+     */
+    private function registerFragmentCaching(): void
+    {
+        // Tag classes resolve through the container, like the nav tag.
+        $this->app->bind(CacheTag::class, TrackingCacheTag::class);
+
+        // Re-registered after ryangjchandler/blade-cache-directive, with its exact
+        // semantics, so Blade compiles the dependency-keeping version.
+        if (class_exists('RyanChandler\\BladeCacheDirective\\BladeCacheDirectiveServiceProvider')) {
+            Blade::directive('cache', BladeCacheDirective::compileStart(...));
+            Blade::directive('endcache', BladeCacheDirective::compileEnd(...));
+        }
     }
 
     /**
@@ -143,6 +179,7 @@ class ServiceProvider extends AddonServiceProvider
         $this->app['config']->set('cache.serializable_classes', array_values(array_unique(
             array_merge(is_array($existing) ? $existing : [], [
                 TrackingVariables::class,
+                Eloquent\TrackingEloquentVariables::class,
             ]),
         )));
     }
@@ -204,14 +241,21 @@ class ServiceProvider extends AddonServiceProvider
     {
         $this->app->singleton(DependencyRecorder::class);
         $this->app->singleton(CacheTags::class);
+        $this->app->singleton(Coverage::class);
+        $this->app->singleton(FragmentCache::class);
+        $this->app->singleton(UriChanges::class, fn ($app): UriChanges => new UriChanges($app['cache']->store()));
 
-        // In PHP-FPM the singleton's lifetime is the request. A queue worker
-        // keeps the container alive across jobs, so the tag set has to be cleared
-        // between them or it would grow until it overflowed. (Octane needs the
-        // same treatment via its RequestReceived event.)
-        Event::listen(JobProcessing::class, function (): void {
+        // In PHP-FPM the singleton's lifetime is the request. A queue worker or an
+        // Octane server keeps the container alive across units of work, so the
+        // tag set has to be cleared between them or one page's dependencies would
+        // leak into the next. Listened to by name: Octane is optional.
+        $reset = function (): void {
             $this->app->make(DependencyRecorder::class)->reset();
-        });
+            BladeCacheDirective::reset();
+        };
+
+        Event::listen(JobProcessing::class, $reset);
+        Event::listen('Laravel\\Octane\\Events\\RequestReceived', $reset);
     }
 
     /**
@@ -259,6 +303,8 @@ class ServiceProvider extends AddonServiceProvider
             $this->app['config']->set('statamic.static_caching.invalidation.class', GraphInvalidator::class);
         }
 
+        $this->app->bind(Invalidate::class, SiteAwareInvalidate::class);
+
         /*
          * Contextual bindings are keyed on the exact concrete, so binding only
          * our own class leaves a host app that points the config at a subclass
@@ -282,56 +328,203 @@ class ServiceProvider extends AddonServiceProvider
 
     /**
      * Deliberately in boot rather than register: Statamic's Stache provider binds
-     * EntryQueryBuilder unconditionally in its own register(), so a binding made
-     * during register() would be clobbered if our provider happened to run first.
-     * Boot runs after every register(), and nothing resolves a query builder,
-     * global set or form before a request or command is handled.
+     * EntryQueryBuilder unconditionally in its own register(), and
+     * statamic/eloquent-driver binds its repositories in its register(), so a
+     * binding made during register() would be clobbered — or would clobber the
+     * driver's — depending on provider order. Boot runs after every register(),
+     * and nothing resolves a query builder, global set or form before a request
+     * or command is handled.
+     *
+     * Each repository is swapped for the tracking subclass of whatever is bound
+     * right now — Statamic's file-backed class or the Eloquent driver's — so a
+     * site can mix drivers per content type. A binding the addon does not
+     * recognise is left alone and reported; see Coverage.
      */
     private function registerReadRecorders(): void
     {
         $recorder = fn (): DependencyRecorder => $this->app->make(DependencyRecorder::class);
-        $entries = fn (): Store => $this->app->make(Stache::class)->store('entries');
 
-        $builder = fn (): TrackingEntryQueryBuilder => new TrackingEntryQueryBuilder($entries(), $recorder());
+        $entries = $this->swapRepository('entries', EntryRepositoryContract::class, [
+            \Statamic\Stache\Repositories\EntryRepository::class => TrackingEntryRepository::class,
+            'Statamic\Eloquent\Entries\EntryRepository' => Eloquent\TrackingEloquentEntryRepository::class,
+        ]);
 
         // EntryRepository::query() resolves the contract; the concrete is bound
-        // too, in case anything resolves it directly.
-        $this->app->bind(EntryQueryBuilderContract::class, $builder);
-        $this->app->bind(EntryQueryBuilder::class, $builder);
+        // too, in case anything resolves it directly. After the repository swap,
+        // which binds the parent's builder over the contract.
+        if ($entries === 'stache') {
+            $builder = fn (): TrackingEntryQueryBuilder => new TrackingEntryQueryBuilder(
+                $this->app->make(Stache::class)->store('entries'),
+                $recorder(),
+            );
 
-        // Separates URL resolution from rendered output; see the class docblock.
-        Statamic::repository(EntryRepositoryContract::class, TrackingEntryRepository::class);
+            $this->app->bind(EntryQueryBuilderContract::class, $builder);
+            $this->app->bind(EntryQueryBuilder::class, $builder);
+        } elseif ($entries === 'eloquent') {
+            $builder = fn ($app): Eloquent\TrackingEloquentEntryQueryBuilder => new Eloquent\TrackingEloquentEntryQueryBuilder(
+                $app['statamic.eloquent.entries.model']::query(),
+                $recorder(),
+            );
 
-        // TermRepository::query() constructs its builder directly instead of
-        // resolving it, so the repository itself has to be replaced.
-        Statamic::repository(TermRepositoryContract::class, TrackingTermRepository::class);
+            $this->app->bind(EntryQueryBuilderContract::class, $builder);
+            $this->app->bind('Statamic\Eloquent\Entries\EntryQueryBuilder', $builder);
+        }
 
-        Statamic::repository(NavigationRepositoryContract::class, TrackingNavigationRepository::class);
-        Statamic::repository(NavTreeRepositoryContract::class, TrackingNavTreeRepository::class);
+        // The Stache TermRepository::query() constructs its builder directly, so
+        // the repository itself returns the tracking one. The Eloquent driver's
+        // resolves its builder class from the container.
+        $terms = $this->swapRepository('terms', TermRepositoryContract::class, [
+            \Statamic\Stache\Repositories\TermRepository::class => TrackingTermRepository::class,
+            'Statamic\Eloquent\Taxonomies\TermRepository' => Eloquent\TrackingEloquentTermRepository::class,
+        ]);
+
+        if ($terms === 'eloquent') {
+            $this->app->bind('Statamic\Eloquent\Taxonomies\TermQueryBuilder', fn ($app): Eloquent\TrackingEloquentTermQueryBuilder => new Eloquent\TrackingEloquentTermQueryBuilder(
+                $app['statamic.eloquent.terms.model']::query(),
+                $recorder(),
+            ));
+        }
+
+        $this->swapRepository('navigations', NavigationRepositoryContract::class, [
+            \Statamic\Stache\Repositories\NavigationRepository::class => TrackingNavigationRepository::class,
+            'Statamic\Eloquent\Structures\NavigationRepository' => Eloquent\TrackingEloquentNavigationRepository::class,
+        ]);
+
+        $this->swapRepository('navigation trees', NavTreeRepositoryContract::class, [
+            \Statamic\Stache\Repositories\NavTreeRepository::class => TrackingNavTreeRepository::class,
+            'Statamic\Eloquent\Structures\NavTreeRepository' => Eloquent\TrackingEloquentNavTreeRepository::class,
+        ]);
 
         // Statamic resolves tag classes through the container, so this reaches the
-        // nav tag without touching the tag registry.
+        // structure tags without touching the tag registry.
         $this->app->bind(NavTag::class, TrackingNavTag::class);
+        $this->app->bind(\Statamic\Tags\Structure::class, TrackingStructureTag::class);
+        $this->app->bind(\Statamic\Tags\Children::class, TrackingChildrenTag::class);
 
-        // The global variables store builds its items with app(Variables::class).
-        $this->app->bind(VariablesContract::class, TrackingVariables::class);
+        // Both drivers build variables with app(Variables::class) — the Stache
+        // store directly, the Eloquent driver through `::fromModel()` on the
+        // resolved instance — so binding the subclass is enough.
+        $this->swapBinding('globals', VariablesContract::class, [
+            \Statamic\Globals\Variables::class => TrackingVariables::class,
+            'Statamic\Eloquent\Globals\Variables' => Eloquent\TrackingEloquentVariables::class,
+        ]);
 
-        Statamic::repository(FormRepositoryContract::class, TrackingFormRepository::class);
+        $this->swapRepository('forms', FormRepositoryContract::class, [
+            \Statamic\Forms\FormRepository::class => TrackingFormRepository::class,
+            'Statamic\Eloquent\Forms\FormRepository' => Eloquent\TrackingEloquentFormRepository::class,
+        ]);
 
         // The repository first: Statamic::repository() also binds the parent's
         // query builder over the contract, and the builder bindings below have to
         // be the last word. AssetRepository::query() resolves the contract.
-        Statamic::repository(AssetRepositoryContract::class, TrackingAssetRepository::class);
+        $assets = $this->swapRepository('assets', AssetRepositoryContract::class, [
+            \Statamic\Assets\AssetRepository::class => TrackingAssetRepository::class,
+            'Statamic\Eloquent\Assets\AssetRepository' => Eloquent\TrackingEloquentAssetRepository::class,
+        ]);
 
-        $assetBuilder = fn (): TrackingAssetQueryBuilder => new TrackingAssetQueryBuilder(
-            $this->app->make(Stache::class)->store('assets'),
-            $recorder(),
-        );
+        if ($assets === 'stache') {
+            $assetBuilder = fn (): TrackingAssetQueryBuilder => new TrackingAssetQueryBuilder(
+                $this->app->make(Stache::class)->store('assets'),
+                $recorder(),
+            );
 
-        $this->app->bind(AssetQueryBuilderContract::class, $assetBuilder);
-        $this->app->bind(AssetQueryBuilder::class, $assetBuilder);
+            $this->app->bind(AssetQueryBuilderContract::class, $assetBuilder);
+            $this->app->bind(AssetQueryBuilder::class, $assetBuilder);
+        } elseif ($assets === 'eloquent') {
+            $assetBuilder = fn ($app): Eloquent\TrackingEloquentAssetQueryBuilder => new Eloquent\TrackingEloquentAssetQueryBuilder(
+                $app['statamic.eloquent.assets.model']::query(),
+                $recorder(),
+            );
+
+            $this->app->bind(AssetQueryBuilderContract::class, $assetBuilder);
+            $this->app->bind('Statamic\Eloquent\Assets\AssetQueryBuilder', $assetBuilder);
+        }
 
         $this->forgetCachedFacades();
+    }
+
+    /**
+     * Replace a repository binding with the tracking subclass of what is bound.
+     *
+     * @param  array<class-string, class-string>  $tracking  bound class => tracking subclass
+     * @return 'stache'|'eloquent'|null  the driver now tracked, null when untracked
+     */
+    private function swapRepository(string $type, string $contract, array $tracking): ?string
+    {
+        return $this->swap($type, $contract, $tracking, fn (string $class) => Statamic::repository($contract, $class));
+    }
+
+    /**
+     * @param  array<class-string, class-string>  $tracking
+     * @return 'stache'|'eloquent'|null
+     */
+    private function swapBinding(string $type, string $contract, array $tracking): ?string
+    {
+        return $this->swap($type, $contract, $tracking, fn (string $class) => $this->app->bind($contract, $class));
+    }
+
+    /**
+     * @param  array<class-string, class-string>  $tracking
+     * @param  callable(class-string): void  $bind
+     * @return 'stache'|'eloquent'|null
+     */
+    private function swap(string $type, string $contract, array $tracking, callable $bind): ?string
+    {
+        $coverage = $this->app->make(Coverage::class);
+        $bound = $this->boundClass($contract);
+
+        // Already ours: booted twice in one process, as a test suite does.
+        if ($bound !== null && in_array($bound, $tracking, true)) {
+            $driver = $this->driverOf($bound);
+            $coverage->tracked($type, $driver);
+
+            return $driver;
+        }
+
+        if ($bound === null || ! isset($tracking[$bound])) {
+            $coverage->untracked($type, $bound ?? 'an unresolvable binding');
+
+            return null;
+        }
+
+        $bind($tracking[$bound]);
+
+        $driver = $this->driverOf($bound);
+        $coverage->tracked($type, $driver);
+
+        return $driver;
+    }
+
+    /**
+     * @return 'stache'|'eloquent'
+     */
+    private function driverOf(string $class): string
+    {
+        return str_contains($class, '\\Eloquent\\') ? 'eloquent' : 'stache';
+    }
+
+    /**
+     * The class a container binding builds, without building it.
+     *
+     * Statamic::repository() and bind() with a class name both store a closure
+     * that closes over that name; reading it back avoids resolving a repository
+     * this early, which could cache an instance before the swap.
+     */
+    private function boundClass(string $abstract): ?string
+    {
+        $concrete = $this->app->getBindings()[$abstract]['concrete'] ?? null;
+
+        if (is_string($concrete)) {
+            return $concrete;
+        }
+
+        if ($concrete instanceof \Closure) {
+            $captured = (new \ReflectionFunction($concrete))->getStaticVariables()['concrete'] ?? null;
+
+            return is_string($captured) ? $captured : null;
+        }
+
+        return null;
     }
 
     /**

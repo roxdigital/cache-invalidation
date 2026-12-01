@@ -47,6 +47,12 @@ abstract class TestCase extends AddonTestCase
         // A real strategy has to be active or the null cacher is used and nothing
         // is ever cached. Individual tests switch to 'full' where it matters.
         $app['config']->set('statamic.static_caching.strategy', 'half');
+
+        // Serialize like every real cache store does. Without it the array store
+        // hands back the very object that was stored, so a Stache lookup returns
+        // the entry being saved and syncs its original state mid-save — which no
+        // production site sees, and which hides how slug changes are detected.
+        $app['config']->set('cache.stores.array.serialize', true);
         $app['config']->set('cache_invalidation.sqlite_path', $this->sqlitePath());
     }
 
