@@ -119,4 +119,14 @@ final class SqliteGraphTest extends TestCase
         $this->assertSame([], $this->graph->urls());
         $this->assertSame(['urls' => 0, 'tags' => 0, 'rows' => 0], $this->graph->stats());
     }
+
+    #[Test]
+    public function a_tag_longer_than_an_indexable_column_still_round_trips(): void
+    {
+        $tag = 'asset:assets::'.str_repeat('deeply/nested/', 20).'photo.jpg';
+
+        $this->graph->record('https://site.test/page', [$tag]);
+
+        $this->assertSame(['https://site.test/page'], $this->graph->urlsFor([$tag]));
+    }
 }

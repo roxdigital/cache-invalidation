@@ -11,12 +11,11 @@ when you add a pagebuilder block.
 [![Statamic](https://img.shields.io/badge/Statamic-6.x-FF269E)](https://statamic.com)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green)](LICENSE)
 
-Requires PHP `^8.4`, Laravel `^12.0 || ^13.0`, Statamic `^6.0`. Works with both the
-`half` and `full` static caching strategies.
-
-Recording extends Statamic's Stache repositories and query builders, so this assumes
-the standard flat-file content driver. A site running `statamic/eloquent-driver`
-replaces those, and has not been tested.
+Requires PHP `^8.4`, Laravel `^12.0 || ^13.0`, Statamic `^6.31`. Works with both the
+`half` and `full` static caching strategies, on single-site and
+[multisite](#multisite) installs, with flat-file content and with
+[`statamic/eloquent-driver`](#eloquent-driver) — per content type, so a site can mix
+the two.
 
 ## Installation
 
@@ -81,19 +80,22 @@ builder resolved from the container. The addon replaces those with subclasses, s
 each read passes through it on the way to your template — nothing in your code
 changes, and there is no scanning or parsing.
 
-| Content | Where it is recorded |
-|---|---|
-| Entries | `EntryQueryBuilder::getFilteredKeys()` and `getItems()` |
-| Terms | `TermQueryBuilder`, via a replaced `TermRepository::query()` |
-| Globals | `Variables::newAugmentedInstance()`, on first value read |
-| Forms | `FormRepository::find()` |
-| Assets | `Assets\QueryBuilder::getFilteredKeys()` and `getItems()`; `AssetRepository::findById()` and `findByUrl()` |
-| Navigations | `NavigationRepository`, `NavTreeRepository`, and the `nav` tag |
+| Content | Where it is recorded (flat files) | Where it is recorded (Eloquent driver) |
+|---|---|---|
+| Entries | `EntryQueryBuilder::getFilteredKeys()` and `getItems()`; `EntryRepository` lookups | Every terminal of the driver's `EntryQueryBuilder`, and `transform()`; repository lookups |
+| Terms | `TermQueryBuilder`, via a replaced `TermRepository::query()` | The driver's `TermQueryBuilder`; `TermRepository::find()` |
+| Globals | `Variables::newAugmentedInstance()`, on first value read | The same, on the driver's `Variables` |
+| Forms | `FormRepository::find()` | The same, on the driver's repository |
+| Assets | `Assets\QueryBuilder::getFilteredKeys()` and `getItems()`; `AssetRepository::findById()` and `findByUrl()` | The driver's `AssetQueryBuilder`; the same repository lookups |
+| Navigations | `NavigationRepository`, `NavTreeRepository`, and the `nav` tag | The driver's repositories, and the `nav` tag |
 
-Entries hook `getFilteredKeys()` rather than `get()` because `count()` and
+Stache entries hook `getFilteredKeys()` rather than `get()` because `count()` and
 `pluck()` bypass `get()` entirely; `getItems()` then adds item tags for the entries
-that survived `limit` and `offset`. A request-scoped recorder collects the tags, and
-the cacher writes them against the URL as the page is stored.
+that survived `limit` and `offset`. An Eloquent builder has no single funnel, so every
+method that reaches the database records the query's scope. Both drivers share the
+logic that decides what a query depends on, so the same query records the same tags
+wherever the content lives. A request-scoped recorder collects the tags, and the
+cacher writes them against the URL as the page is stored.
 
 Because the hooks sit at that level, how a template asks does not matter — a PHP
 query in a `@php` block or view model, an Antlers tag (`<s:collection>`,
@@ -108,12 +110,12 @@ cached hit never reaches it.
 
 | Saved | Cleared |
 |---|---|
-| Entry | Its own URL and descendants, pages carrying `entry:{id}`, pages carrying its collection's list tag |
-| Term | Pages carrying `term:{taxonomy}::{slug}` or `taxonomy:{handle}` |
-| Global set | Pages that read it — every page, if it is read in your layout |
+| Entry | Its own URL and descendants, pages carrying `entry:{id}`, pages carrying its collection's list tag, pages that looked up its localizations (`origin:{id}`). Renamed: also pages linking to its descendants, or to entries of a collection mounted on it |
+| Term | Pages carrying `term:{taxonomy}::{slug}` (the term id, in every locale) or `taxonomy:{handle}` |
+| Global set | Pages that read it, in its site and every site that inherits from it — every page, if it is read in your layout |
 | Form or forms blueprint | Pages rendering that form |
-| Collection tree | Pages carrying that collection's list tag, plus the URLs Statamic reports as moved |
-| Navigation | Pages that render it — every page, if it is in your layout |
+| Collection tree | Pages carrying that collection's list tag, pages linking to every entry whose position changed (moved branches included), plus the URLs Statamic reports as moved |
+| Navigation | Pages that render it — every page, if it is in your layout. A tree save clears that tree's site only |
 | Asset (focal point, alt text, replaced file, move) | Pages carrying `asset:{container}::{path}` under its new or old path, pages carrying `asset-container:{handle}` |
 
 The cache is never flushed wholesale — URLs are invalidated individually, so
@@ -124,9 +126,12 @@ because it is recorded on every page, not because of a rule.
 **Rendered output only.** Two kinds of read are deliberately excluded, because
 recording them makes almost every save clear almost everything:
 
-- **URL resolution.** Statamic reads content to work out which entry a URL belongs
-  to, and for a structured collection that includes validating the whole collection
-  tree. The page does not display that.
+- **URL resolution and tree validation.** Statamic reads content to work out which
+  entry a URL belongs to, and working out the URL of any entry in a structured
+  collection — a link, an hreflang tag, a breadcrumb — validates the collection
+  tree, which reads the whole collection. The page does not display that. What the
+  link really depends on is covered precisely instead: tree saves and renames clear
+  the pages linking to the entries whose URL they changed.
 - **Navigation menus.** A nav is recorded as `nav:{handle}`, not as an `entry:` tag
   per menu item. Otherwise a menu in your layout would make every page depend on
   every page in it, and renaming one would clear the site.
@@ -174,6 +179,73 @@ php artisan cache-invalidation:selftest
 
 `CACHE_INVALIDATION_DEBUG=true` adds an `X-Cache-Tags` header as pages are cached,
 so you can read a page's dependencies in devtools.
+
+## Multisite
+
+Nothing to configure. With more than one site, tags are narrowed to the site a
+read was limited to:
+
+```
+https://site.test/en/news
+  collection:articles@en   a listing of English articles
+  global:footer@en         the English footer's values
+  nav:main@en              the English menu
+  origin:9f2c…             "the English version of this entry"
+```
+
+Saving an English article clears English listings and leaves Dutch ones cached. A
+save reaches every site that shows it, though:
+
+- Globals inherit along the set's origins, so saving the Dutch footer also clears
+  the English pages that fall back to it.
+- Saving an entry re-saves its localizations, and each clears its own site.
+- A term is tagged by id, which every localization shares, so a save in any
+  locale reaches pages in every locale. Taxonomy listings are not narrowed to a
+  site for the same reason.
+- Looking up an entry in another site — `$entry->in('en')`, the entries fieldtype
+  on a non-default site, an hreflang block — records `origin:{id}` rather than the
+  whole collection, so translating an entry clears the pages that asked for it.
+
+A query that is not limited to one site records the plain tag, which every save in
+any site clears. Single-site installs record exactly what they always did.
+
+## Eloquent driver
+
+Nothing to configure either. Each content type is tracked through whichever
+driver it is bound to, so moving entries to the database while keeping globals
+in files works. `doctor` lists the driver per type:
+
+```
+  Tracking entries ................................. eloquent driver
+  Tracking globals .................................... flat files
+```
+
+A repository bound to a class the addon does not know — a site's own, or a future
+driver — is left in place and reported by `doctor`. Pages then depend on
+everything: invalidation stays correct, but every save clears the cache, until the
+addon learns that class.
+
+## Fragment caching
+
+A fragment served from cache reads nothing, so a page built around one would be
+recorded without whatever the fragment shows — and would not clear when that
+changed. The tags a fragment recorded are stored with it and replayed on every
+hit, for:
+
+- Statamic's `{{ cache }}` tag;
+- `@cache` from [`ryangjchandler/blade-cache-directive`](https://github.com/ryangjchandler/blade-cache-directive), whose directives are re-registered with identical behaviour;
+- your own code, through `CacheTags::remember()`:
+
+```php
+use RoxDigital\CacheInvalidation\Facades\CacheTags;
+
+$footer = CacheTags::remember('footer', 3600, fn () => view('partials.footer')->render());
+```
+
+A plain `Cache::remember()` of rendered HTML is the one case this cannot see; use
+`CacheTags::remember()` instead. A fragment cached before this was installed has
+no stored tags, so a page served from it depends on everything until the fragment
+expires or renders again.
 
 ## Navigation you build yourself
 
@@ -312,6 +384,11 @@ What it extends, and the member that matters:
 | Statamic class | Relied on |
 |---|---|
 | `Stache\Query\EntryQueryBuilder` | `getFilteredKeys()`, `getItems()`, `$collections`, `$wheres` |
+| `Structures\Structure`, `CollectionTree`, `CollectionTreeDiff` | `validateTree()` (skipped by name), `diff()`, `ancestryChanged()` |
+| `Entries\Entry` | `$origin`, `getOriginal()` before the write, `EntrySaving` |
+| `Tags\Cache` | `isEnabled()`, `getCacheKey()`, `getCacheLength()` (private, read by reflection) |
+| `StaticCaching\Invalidate` | `refreshNavByTree()`, resolved through the container |
+| `statamic/eloquent-driver` builders | `transform()`, terminal methods, `$builder` |
 | `Stache\Query\TermQueryBuilder` | `getFilteredKeys()`, `getItems()`, `$taxonomies` |
 | `Stache\Repositories\EntryRepository` | `findByUri()` |
 | `Stache\Repositories\TermRepository` | `query()`, `ensureAssociations()`, `$store` |
@@ -402,8 +479,8 @@ listed so you know where the edges are.
   Nothing walks content, which matters with a single queue worker or
   `QUEUE_CONNECTION=sync`, where it runs inside the editor's save request.
 - A page with more than 2,000 dependencies is treated as depending on everything.
-- Globals are not scoped per site, so on a multisite install saving one clears the
-  pages that read it across every site.
+- On multisite, a save in one site leaves other sites' pages cached unless they
+  show it, including by inheritance. See [Multisite](#multisite).
 
 ## License
 

@@ -32,6 +32,17 @@ final class Tag
         return 'entry:'.$id;
     }
 
+    /**
+     * The localizations of an entry: a page that looked up "the {site} version
+     * of this entry" rather than an entry by id. Creating, deleting or
+     * re-pointing a localization is what changes that answer, so it is the
+     * localization's save that resolves this tag, not the origin's.
+     */
+    public static function origin(string $id): string
+    {
+        return 'origin:'.$id;
+    }
+
     public static function collection(string $handle): string
     {
         return 'collection:'.$handle;
@@ -39,7 +50,18 @@ final class Tag
 
     public static function term(string $taxonomy, string $slug): string
     {
-        return 'term:'.$taxonomy.'::'.$slug;
+        return self::termId($taxonomy.'::'.$slug);
+    }
+
+    /**
+     * Keyed on the term id, "{taxonomy}::{default-locale slug}", which every
+     * localization of a term shares. Never the localized slug: a localization
+     * renders values it inherits from the default locale, so a save in any
+     * locale has to reach pages in every locale that show the term.
+     */
+    public static function termId(string $id): string
+    {
+        return 'term:'.$id;
     }
 
     public static function taxonomy(string $handle): string
@@ -79,5 +101,18 @@ final class Tag
     public static function assetContainer(string $handle): string
     {
         return 'asset-container:'.$handle;
+    }
+
+    /**
+     * Narrows a list tag to one site: "collection:articles@en" is a listing that
+     * can only ever show English articles, so a Dutch save need not clear it.
+     *
+     * Only ever applied on a multisite install. On a single site the scoped and
+     * unscoped tag describe the same set, and keeping the unscoped form leaves
+     * graphs recorded before scoping existed valid.
+     */
+    public static function inSite(string $tag, string $site): string
+    {
+        return $tag.'@'.$site;
     }
 }

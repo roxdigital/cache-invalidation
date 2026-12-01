@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace RoxDigital\CacheInvalidation;
 
+use RoxDigital\CacheInvalidation\Fragments\FragmentCache;
 use RoxDigital\CacheInvalidation\Graph\DependencyGraph;
 use RoxDigital\CacheInvalidation\Recording\DependencyRecorder;
 use Statamic\StaticCaching\Cacher;
@@ -65,6 +66,27 @@ final class CacheTags
     public function withoutRecording(callable $callback): mixed
     {
         return $this->recorder->suppressed($callback);
+    }
+
+    /**
+     * Cache::remember() for rendered output, keeping the page's dependencies.
+     *
+     * A fragment served from cache reads nothing, so a page built around a plain
+     * Cache::remember() is recorded without whatever the fragment shows, and does
+     * not clear when that changes. This stores the tags the callback recorded with
+     * the value and replays them on every hit:
+     *
+     *     $footer = CacheTags::remember('footer', 3600, fn () => view('footer')->render());
+     *
+     * The cache entry belongs to this method; read it back through it. Statamic's
+     * {{ cache }} tag and Blade's @cache from ryangjchandler/blade-cache-directive
+     * are covered automatically.
+     *
+     * @param  \DateTimeInterface|\DateInterval|int|null  $ttl  null caches forever
+     */
+    public function remember(string $key, \DateTimeInterface|\DateInterval|int|null $ttl, \Closure $callback): mixed
+    {
+        return app(FragmentCache::class)->remember($key, $ttl, $callback);
     }
 
     /**

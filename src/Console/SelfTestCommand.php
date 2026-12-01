@@ -10,6 +10,10 @@ use RoxDigital\CacheInvalidation\Cachers\TrackingApplicationCacher;
 use RoxDigital\CacheInvalidation\Cachers\TrackingFileCacher;
 use RoxDigital\CacheInvalidation\Invalidation\GraphInvalidator;
 use RoxDigital\CacheInvalidation\Recording\DependencyRecorder;
+use RoxDigital\CacheInvalidation\Support\Coverage;
+use RoxDigital\CacheInvalidation\Support\Sites;
+use RoxDigital\CacheInvalidation\Tag;
+use Statamic\Facades\Blink;
 use Statamic\Facades\Entry;
 use Statamic\Facades\Form;
 use Statamic\Facades\GlobalSet;
@@ -117,6 +121,22 @@ final class SelfTestCommand extends Command
             \Statamic\StaticCaching\Cachers\AbstractCacher::class => ['getUrl', 'isExcluded', 'getUrls', 'getDomains'],
             \Statamic\StaticCaching\DefaultInvalidator::class => ['getItemUrls'],
             \Statamic\StaticCaching\StaticCacheManager::class => ['extend', 'cacheStore'],
+            \Statamic\StaticCaching\Invalidate::class => ['refreshNavByTree'],
+            // Tree validation is skipped by name; tree moves and renames are
+            // resolved from these. See InternalReads and UriChanges.
+            \Statamic\Structures\Structure::class => ['validateTree'],
+            \Statamic\Structures\CollectionTree::class => ['diff', 'getOriginal'],
+            \Statamic\Structures\CollectionTreeDiff::class => ['ancestryChanged', 'added', 'removed'],
+            \Statamic\Structures\Tree::class => ['find', 'flattenedPages'],
+            \Statamic\Structures\Page::class => ['reference', 'flattenedPages'],
+            \Statamic\Entries\Entry::class => ['getOriginal', 'slug'],
+            \Statamic\Stache\Repositories\CollectionRepository::class => ['findByMount'],
+            \Statamic\Globals\GlobalSet::class => ['origins'],
+            // Read through reflection by the fragment-keeping {{ cache }} tag.
+            \Statamic\Tags\Cache::class => ['index', 'isEnabled', 'getCacheKey', 'getCacheLength'],
+            \Statamic\View\Antlers\Language\Runtime\LiteralReplacementManager::class => ['getCachedSections', 'restoreCachedSections', 'clearCachedSections'],
+            \Statamic\View\Antlers\Language\Runtime\StackReplacementManager::class => ['getCachedStacks', 'restoreCachedStacks', 'clearCachedStacks'],
+            \Statamic\Tags\Children::class => ['index'],
         ];
 
         $properties = [
@@ -125,7 +145,25 @@ final class SelfTestCommand extends Command
             \Statamic\Assets\QueryBuilder::class => ['container'],
             \Statamic\Query\Builder::class => ['wheres'],
             \Statamic\Stache\Repositories\TermRepository::class => ['store'],
+            \Statamic\Entries\Entry::class => ['origin'],
         ];
+
+        // statamic/eloquent-driver, when installed: the seams its tracking
+        // subclasses rely on.
+        if (class_exists(\Statamic\Eloquent\ServiceProvider::class)) {
+            $methods += [
+                \Statamic\Eloquent\Entries\EntryQueryBuilder::class => ['transform', 'find', 'get', 'count', 'paginate'],
+                \Statamic\Eloquent\Taxonomies\TermQueryBuilder::class => ['transform', 'find', 'get', 'count'],
+                \Statamic\Eloquent\Assets\AssetQueryBuilder::class => ['transform'],
+                \Statamic\Eloquent\Entries\EntryRepository::class => ['find', 'whereInId', 'findByUri'],
+                \Statamic\Eloquent\Entries\Entry::class => ['model'],
+            ];
+
+            $properties += [
+                \Statamic\Eloquent\Taxonomies\TermQueryBuilder::class => ['taxonomies'],
+                \Statamic\Query\EloquentQueryBuilder::class => ['builder'],
+            ];
+        }
 
         $checks = [];
 
@@ -143,6 +181,7 @@ final class SelfTestCommand extends Command
 
         $checks['Invalidate is queued'] = is_subclass_of(\Statamic\StaticCaching\Invalidate::class, ShouldQueue::class);
         $checks['Tag classes resolve via the container'] = is_string(app('statamic.tags')->get('nav') ?? null);
+        $checks['Every content type is tracked'] = app(Coverage::class)->complete();
 
         return $checks;
     }
@@ -212,6 +251,7 @@ final class SelfTestCommand extends Command
         );
 
         $this->checkUrlResolution($recorder);
+        $this->checkLinkedUrl();
         $this->checkNav($recorder);
         $this->checkGlobal($recorder);
         $this->checkForm($recorder);
@@ -252,6 +292,38 @@ final class SelfTestCommand extends Command
         );
     }
 
+    /**
+     * Working out a structured entry's URL validates its collection tree, which
+     * reads the whole collection. That must not land on the page as a list tag,
+     * or every page with a link — and every page with hreflang — depends on the
+     * whole collection.
+     */
+    private function checkLinkedUrl(): void
+    {
+        $entry = Entry::query()
+            ->limit(50)
+            ->get()
+            ->first(fn ($entry) => $entry->collection()->hasStructure());
+
+        if (! $entry) {
+            $this->skip('Linking to a structured entry', 'no entry in a structured collection');
+
+            return;
+        }
+
+        $recorder = app(DependencyRecorder::class);
+
+        Blink::flush();
+
+        $tags = $this->record($recorder, fn () => Entry::find($entry->id())?->url());
+
+        $this->report(
+            'Linking to a structured entry records no list tag',
+            $this->summarise($tags),
+            array_filter($tags, fn (string $tag): bool => str_starts_with($tag, 'collection:')) === [],
+        );
+    }
+
     private function checkNav(DependencyRecorder $recorder): void
     {
         $nav = Nav::all()->first(fn ($nav) => $nav->in(Site::current()->handle()) !== null);
@@ -277,7 +349,7 @@ final class SelfTestCommand extends Command
         $this->report(
             'Rendering a nav records the nav, not its pages',
             $this->summarise($tags),
-            in_array('nav:'.$handle, $tags, true)
+            array_diff(Sites::recorded(Tag::nav($handle), [Site::current()->handle()]), $tags) === []
                 && $tags === array_values(array_filter($tags, fn (string $t): bool => ! str_starts_with($t, 'entry:'))),
         );
     }
@@ -308,7 +380,7 @@ final class SelfTestCommand extends Command
         $this->report(
             'A global is recorded on read only',
             $this->summarise($onRead),
-            $onFetch === [] && in_array('global:'.$handle, $onRead, true),
+            $onFetch === [] && array_diff(Sites::recorded(Tag::globalSet($handle), [Site::current()->handle()]), $onRead) === [],
         );
     }
 

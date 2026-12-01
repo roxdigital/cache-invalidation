@@ -1,45 +1,50 @@
 {
-  "name": "roxdigital/cache-invalidation",
-  "description": "Zero-config Statamic static cache invalidation, driven by what pages actually read.",
-  "type": "statamic-addon",
-  "license": "MIT",
-  "autoload": {
-    "psr-4": {
-      "RoxDigital\\CacheInvalidation\\": "src/"
-    }
-  },
-  "autoload-dev": {
-    "psr-4": {
-      "RoxDigital\\CacheInvalidation\\Tests\\": "tests/"
-    }
-  },
-  "extra": {
-    "laravel": {
-      "providers": [
-        "RoxDigital\\CacheInvalidation\\ServiceProvider"
-      ]
+    "name": "roxdigital/cache-invalidation",
+    "description": "Zero-config Statamic static cache invalidation, driven by what pages actually read.",
+    "type": "statamic-addon",
+    "license": "MIT",
+    "autoload": {
+        "psr-4": {
+            "RoxDigital\\CacheInvalidation\\": "src/"
+        }
     },
-    "statamic": {
-      "name": "Cache Invalidation",
-      "description": "Zero-config static cache invalidation, driven by what pages actually read."
+    "autoload-dev": {
+        "psr-4": {
+            "RoxDigital\\CacheInvalidation\\Tests\\": "tests/"
+        }
+    },
+    "extra": {
+        "laravel": {
+            "providers": [
+                "RoxDigital\\CacheInvalidation\\ServiceProvider"
+            ]
+        },
+        "statamic": {
+            "name": "Cache Invalidation",
+            "description": "Zero-config static cache invalidation, driven by what pages actually read."
+        }
+    },
+    "require": {
+        "laravel/framework": "^12.0 || ^13.0",
+        "php": "^8.4",
+        "statamic/cms": "^6.31"
+    },
+    "require-dev": {
+        "mockery/mockery": "^1.6.10",
+        "orchestra/testbench": "^10.8 || ^11.0",
+        "phpunit/phpunit": "^12.5",
+        "ryangjchandler/blade-cache-directive": "^1.1",
+        "statamic/eloquent-driver": "^5.0"
+    },
+    "scripts": {
+        "test": "phpunit"
+    },
+    "config": {
+        "sort-packages": true
+    },
+    "minimum-stability": "dev",
+    "prefer-stable": true,
+    "suggest": {
+        "statamic/eloquent-driver": "Supported: entries, terms, globals, navigations, forms and assets are tracked through the Eloquent driver too."
     }
-  },
-  "require": {
-    "laravel/framework": "^12.0 || ^13.0",
-    "php": "^8.4",
-    "statamic/cms": "^6.0"
-  },
-  "require-dev": {
-    "mockery/mockery": "^1.6.10",
-    "orchestra/testbench": "^10.8 || ^11.0",
-    "phpunit/phpunit": "^12.5"
-  },
-  "scripts": {
-    "test": "phpunit"
-  },
-  "config": {
-    "sort-packages": true
-  },
-  "minimum-stability": "dev",
-  "prefer-stable": true
 }

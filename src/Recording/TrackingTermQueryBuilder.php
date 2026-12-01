@@ -4,17 +4,18 @@ declare(strict_types=1);
 
 namespace RoxDigital\CacheInvalidation\Recording;
 
-use Statamic\Facades\Taxonomy;
+use RoxDigital\CacheInvalidation\Recording\Query\WhereClauses;
 use Statamic\Stache\Query\TermQueryBuilder;
 use Statamic\Stache\Stores\Store;
 
 /**
- * The term equivalent of TrackingEntryQueryBuilder. Same two hooks, same reasons.
+ * The term equivalent of TrackingEntryQueryBuilder, for the Stache driver. Same
+ * two hooks, same reasons; what is recorded is decided in RecordsTermReads.
  */
 final class TrackingTermQueryBuilder extends TermQueryBuilder
 {
     use AppliesInheritedScopes;
-    use DetectsItemLookups;
+    use RecordsTermReads;
 
     public function __construct(
         Store $store,
@@ -25,23 +26,58 @@ final class TrackingTermQueryBuilder extends TermQueryBuilder
 
     protected function getFilteredKeys()
     {
-        if (! $this->isItemLookup()) {
-            $this->recorder->taxonomies($this->taxonomies ?: Taxonomy::handles());
-        }
+        $this->recordTermScope();
 
         return parent::getFilteredKeys();
+    }
+
+    public function pluck($column, $key = null)
+    {
+        $this->recordTermScope(itemsFollow: false);
+
+        return parent::pluck($column, $key);
+    }
+
+    public function count()
+    {
+        $this->recordTermScope(itemsFollow: false);
+
+        return parent::count();
     }
 
     protected function getItems($keys)
     {
         $items = parent::getItems($keys);
 
-        foreach ($items as $term) {
-            if (($taxonomy = $term->taxonomyHandle()) && ($slug = $term->slug())) {
-                $this->recorder->term((string) $taxonomy, (string) $slug);
-            }
-        }
+        $this->recordTermItems($items);
 
         return $items;
+    }
+
+    protected function recorder(): DependencyRecorder
+    {
+        return $this->recorder;
+    }
+
+    protected function termWheres(): WhereClauses
+    {
+        return WhereClauses::of($this->wheres);
+    }
+
+    protected function termIdentifyingColumns(): array
+    {
+        return ['id', 'uri'];
+    }
+
+    protected function boundedTermIds(): ?array
+    {
+        $ids = $this->termWheres()->valuesOf('id');
+
+        return $ids === null ? null : array_values(array_filter($ids, fn (string $id): bool => str_contains($id, '::')));
+    }
+
+    protected function queriedTaxonomies(): array
+    {
+        return array_values(array_filter((array) $this->taxonomies, 'is_string'));
     }
 }

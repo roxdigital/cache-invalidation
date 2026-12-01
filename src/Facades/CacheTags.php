@@ -10,6 +10,7 @@ use RoxDigital\CacheInvalidation\CacheTags as Manager;
 /**
  * @method static void add(string ...$tags)
  * @method static mixed withoutRecording(callable $callback)
+ * @method static mixed remember(string $key, \DateTimeInterface|\DateInterval|int|null $ttl, \Closure $callback)
  * @method static int invalidate(string ...$tags)
  * @method static list<string> urlsFor(string ...$tags)
  *

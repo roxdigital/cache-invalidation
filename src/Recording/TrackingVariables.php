@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace RoxDigital\CacheInvalidation\Recording;
 
-use RoxDigital\CacheInvalidation\Recording\TrackingAugmentedVariables as Augmented;
-use Statamic\Contracts\Data\Augmented as AugmentedContract;
 use Statamic\Globals\Variables;
 
 /**
@@ -15,8 +13,5 @@ use Statamic\Globals\Variables;
  */
 final class TrackingVariables extends Variables
 {
-    public function newAugmentedInstance(): AugmentedContract
-    {
-        return new Augmented($this, app(DependencyRecorder::class), (string) $this->handle());
-    }
+    use TracksVariableReads;
 }
