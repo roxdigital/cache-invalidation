@@ -2,6 +2,91 @@
 
 All notable changes to this project will be documented in this file.
 
+## [2.1.0] - 2026-12-01
+
+Multisite and `statamic/eloquent-driver` are now supported out of the box, and
+saves clear far fewer pages without leaving any stale.
+
+### Added
+
+- **Eloquent driver support.** Entries, terms, globals, navigations, navigation
+  trees, forms and assets stored through `statamic/eloquent-driver` are recorded
+  exactly like flat-file content, per content type, so a site can mix drivers.
+  Before this the addon bound its flat-file repositories over the driver's,
+  pointing every read at a store the driver had switched off.
+- **Multisite precision.** On an install with more than one site, list tags are
+  narrowed to the site a read was limited to (`collection:articles@en`), as are
+  globals (`global:footer@en`) and navigation trees (`nav:main@en`). A save clears
+  its own site, plus every site whose globals inherit from it. Single-site
+  installs record exactly what they did before.
+- **Fragment caches keep their dependencies.** A fragment served from cache reads
+  nothing, so the page around it was recorded without the navigation, globals or
+  entries inside it. Statamic's `{{ cache }}` tag and `@cache` from
+  `ryangjchandler/blade-cache-directive` now store the tags a fragment recorded
+  and replay them on every hit, and `CacheTags::remember()` does the same for a
+  site's own `Cache::remember()` of rendered output. A fragment cached before the
+  upgrade replays "depends on everything" until it renders again.
+- `doctor` reports which driver each content type is tracked through, and the
+  site count on multisite. `selftest` checks the new seams, including the
+  eloquent driver's when it is installed.
+- Octane: the recorder is reset on every request.
+
+### Changed
+
+- **Linking to a page no longer makes a page depend on every page.** Working out
+  a structured entry's URL makes Statamic validate the collection tree, which
+  reads the whole collection, and that was recorded as the collection's list tag.
+  On a multisite install every hreflang link did it, so every page carried
+  `collection:pages` and any page save cleared the entire site. Tree validation
+  is now skipped, and the URLs it stood for are cleared precisely instead: a
+  tree save clears pages linking to every entry whose position changed (moved
+  branches included), and renaming a page clears pages linking to its
+  descendants — and, through any collection mounted on it or on one of them, to
+  every entry whose URL runs through it.
+- `{{ structure }}` and `{{ children }}` are recorded the way `{{ nav }}` is: as
+  the navigation, or as the collection whose tree they list (scoped to the site
+  rendered), not as every page they link to.
+- **Localization lookups are precise.** `Entry::in($site)` — which the entries
+  fieldtype runs for every reference on a non-default site — recorded the whole
+  collection. It now records `origin:{id}`, which only creating, deleting or
+  re-pointing a localization of that entry resolves.
+- A navigation tree save is passed to the invalidator as the tree, so editing
+  one site's menu no longer clears the menu on every site.
+- A repository bound to a class the addon does not recognise is left in place
+  and reported by `doctor`; pages then depend on everything rather than silently
+  missing those reads.
+- `statamic/cms` now requires `^6.31`, the lowest version the suite installs and
+  passes on. CI runs lowest and stable dependencies on PHP 8.4 and 8.5.
+
+### Fixed
+
+- Terms with a localized slug are recorded by id. A page in one locale recorded
+  the localized slug while a save in the default locale resolved the default one,
+  so pages showing an inherited term value stayed stale.
+- The Eloquent driver memoises lookups in Blink, so an entry first resolved while
+  recording was suppressed (a navigation, URL resolution) was served from memory
+  later in the render and recorded by nobody. Repository lookups are now recorded
+  wherever they are served from.
+- `pluck()`, `count()` and `exists()` read values without building entries, so a
+  query pinned to ids recorded nothing for them — on the Eloquent driver, which
+  answers `pluck()` of an entry column straight from the database, not even the
+  collection. They now record the ids asked for, or the query's scope. Anything
+  else that falls through to the Eloquent builder and returns a result, such as
+  `doesntExist()` or `value()`, records the scope too.
+- On the Eloquent driver, a term query on `slug` without a taxonomy was treated as
+  a lookup of known terms; a term created later with that slug in another
+  taxonomy never reached the page.
+- Tags longer than 191 characters (long asset paths) are stored hashed, so the
+  `database` driver's indexed column cannot reject the row and leave the page
+  untracked.
+
+### Upgrading
+
+Nothing to change. Existing graph rows stay valid: saves resolve the unscoped
+tags they carry as well as the new scoped ones, and a term save also resolves
+the localized-slug tags pages recorded before. Expect one round of broader
+invalidation as pages re-render with their new, narrower tags.
+
 ## [2.0.3] - 2026-11-10
 
 ### Fixed
