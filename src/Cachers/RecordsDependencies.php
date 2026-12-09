@@ -6,6 +6,8 @@ namespace RoxDigital\CacheInvalidation\Cachers;
 
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
+use Statamic\Facades\Blink;
+use Statamic\Facades\Site;
 use RoxDigital\CacheInvalidation\Graph\DependencyGraph;
 use RoxDigital\CacheInvalidation\Recording\DependencyRecorder;
 use RoxDigital\CacheInvalidation\Support\Coverage;
@@ -41,6 +43,14 @@ trait RecordsDependencies
         // and both rows need the full tag set.
         $tags = app(DependencyRecorder::class)->tags();
 
+        // With `share_errors` an error served from the shared copy is cached under
+        // its real URL without a render, so the recorder only saw the lookup that
+        // resolved the URL. Without the shared page's dependencies (navigation,
+        // globals) that copy would stay stale after they are saved.
+        if (Blink::get('static-cache.shared-error')) {
+            $tags = array_values(array_unique([...$tags, ...$this->sharedErrorTags($request, $content)]));
+        }
+
         // A repository the addon could not substitute records nothing, so this
         // page may have dependencies nobody saw. Depend on everything instead;
         // `doctor` names the gap. See Coverage.
@@ -57,5 +67,20 @@ trait RecordsDependencies
             // the failure mode is over-invalidation rather than stale content.
             Log::warning('Could not record cache dependencies for ['.$url.']: '.$e->getMessage());
         }
+    }
+
+    /**
+     * The dependencies recorded for the shared error page this response was
+     * copied from.
+     *
+     * @return list<string>
+     */
+    private function sharedErrorTags(Request $request, $content): array
+    {
+        $path = '/__shared-errors/'.Site::current()->handle().'/'.$content->getStatusCode();
+
+        $shared = Request::create($request->getSchemeAndHttpHost().$path);
+
+        return app(DependencyGraph::class)->tagsFor($this->getUrl($shared));
     }
 }
