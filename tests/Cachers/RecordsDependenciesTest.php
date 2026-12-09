@@ -7,6 +7,7 @@ namespace RoxDigital\CacheInvalidation\Tests\Cachers;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use PHPUnit\Framework\Attributes\Test;
+use Statamic\Facades\Blink;
 use RoxDigital\CacheInvalidation\Cachers\TrackingApplicationCacher;
 use RoxDigital\CacheInvalidation\Cachers\TrackingFileCacher;
 use RoxDigital\CacheInvalidation\Tests\TestCase;
@@ -54,6 +55,31 @@ final class RecordsDependenciesTest extends TestCase
             ['entry:1', 'global:footer'],
             $this->graph->tagsFor($cacher->getUrl($request)),
         );
+    }
+
+    #[Test]
+    public function an_error_served_from_the_shared_copy_inherits_the_shared_pages_dependencies(): void
+    {
+        $cacher = app(Cacher::class);
+
+        // The shared 404 was rendered in full and recorded its layout reads.
+        $shared = Request::create('http://localhost/__shared-errors/default/404');
+        $this->graph->record($cacher->getUrl($shared), ['nav:main', 'global:footer']);
+
+        // A later 404 is served from that copy: the render never ran, so only the
+        // URL-resolution lookup was recorded.
+        Blink::put('static-cache.shared-error', true);
+        $this->recorder->add('entry:1');
+
+        $request = Request::create('http://localhost/nope');
+        $cacher->cachePage($request, new Response('<html></html>', 404));
+
+        $this->assertEqualsCanonicalizing(
+            ['entry:1', 'nav:main', 'global:footer'],
+            $this->graph->tagsFor($cacher->getUrl($request)),
+        );
+
+        Blink::forget('static-cache.shared-error');
     }
 
     #[Test]
