@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [2.1.1] - 2026-12-09
+
+### Fixed
+
+- With `share_errors` enabled, an error page served from the shared copy and cached under its real URL (for example a second 404) now inherits the shared page's dependencies. Before, it only recorded the lookup that resolved the URL, so saving a navigation or global left that copy stale.
+
 ## [2.1.0] - 2026-12-01
 
 Multisite and `statamic/eloquent-driver` are now supported out of the box, and
@@ -86,12 +92,6 @@ Nothing to change. Existing graph rows stay valid: saves resolve the unscoped
 tags they carry as well as the new scoped ones, and a term save also resolves
 the localized-slug tags pages recorded before. Expect one round of broader
 invalidation as pages re-render with their new, narrower tags.
-
-## [Unreleased]
-
-### Fixed
-
-- With `share_errors` enabled, an error page served from the shared copy and cached under its real URL (for example a second 404) now inherits the shared page's dependencies. Before, it only recorded the lookup that resolved the URL, so saving a navigation or global left that copy stale.
 
 ## [2.0.3] - 2026-11-10
 
