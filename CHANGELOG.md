@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [2.1.2] - 2026-12-09
+
+### Fixed
+
+- A site that keeps forms in files but stores form submissions with
+  `statamic/eloquent-driver` could no longer save a submission: the form
+  repository swap re-applied the file-backed `Submission` binding over the
+  Eloquent one, so saving failed with `Call to undefined method
+  Statamic\Forms\Submission::toModel()`. Swapping a repository no longer
+  re-applies its bindings; the original registration already made them.
+
 ## [2.1.1] - 2026-12-09
 
 ### Fixed

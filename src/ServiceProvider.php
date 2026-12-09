@@ -451,7 +451,13 @@ class ServiceProvider extends AddonServiceProvider
      */
     private function swapRepository(string $type, string $contract, array $tracking): ?string
     {
-        return $this->swap($type, $contract, $tracking, fn (string $class) => Statamic::repository($contract, $class));
+        // Not Statamic::repository(): that also applies the class's bindings() over
+        // the container, and a tracking subclass inherits the original's. For forms
+        // that is the file-backed Submission, which overwrote the Eloquent driver's
+        // when only `forms` is file-backed and `form_submissions` is Eloquent,
+        // so saving a submission failed. The original registration already bound
+        // everything it needs; only the repository itself is swapped here.
+        return $this->swap($type, $contract, $tracking, fn (string $class) => $this->app->singleton($contract, $class));
     }
 
     /**
