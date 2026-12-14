@@ -21,6 +21,8 @@ final class CachedConfigTest extends TestCase
     #[Test]
     public function the_graph_still_works_with_no_cache_invalidation_config_at_all(): void
     {
+        $this->requireSqliteDriver();
+
         config()->set('cache_invalidation', []);
         app()->forgetInstance(DependencyGraph::class);
 
@@ -47,6 +49,8 @@ final class CachedConfigTest extends TestCase
     #[Test]
     public function the_commands_still_run_with_no_config(): void
     {
+        $this->requireSqliteDriver();
+
         config()->set('cache_invalidation', []);
         app()->forgetInstance(DependencyGraph::class);
 

@@ -299,19 +299,38 @@ php artisan vendor:publish --tag=cache-invalidation-config
 
 | Key | Default | Effect |
 |-----|---------|--------|
-| `driver` | `sqlite` | `sqlite`, `database` or `null` |
+| `driver` | `sqlite` | `sqlite`, `database`, `redis` or `null` |
 | `sqlite_path` | `storage/statamic/cache-invalidation.sqlite` | |
 | `database_connection` | `null` | Connection for the `database` driver |
+| `redis_connection` | `null` | Connection from `config/database.php` for the `redis` driver; `null` is the default one |
+| `redis_prefix` | derived from `APP_URL` | Key prefix for the `redis` driver |
 | `debug` | `false` | `X-Cache-Tags` header |
 
 `sqlite` owns its own connection and creates its file and schema on first write, so
 it needs no `DB_CONNECTION`. `database` keeps the graph in your app database
-instead and needs `php artisan migrate`. `null` records nothing, which clears the
+instead and needs `php artisan migrate`. `redis` keeps it in Redis (see below).
+`null` records nothing, which clears the
 whole cache on every save — a conservative fallback, not a production driver.
 
 > The graph must be visible to every process that renders or invalidates pages. On
 > a single server that is automatic; if web and queue run on separate filesystems,
-> use `database`.
+> use `database` or `redis`.
+
+### Redis
+
+```dotenv
+CACHE_INVALIDATION_DRIVER=redis
+```
+
+Uses the default connection from `config/database.php`, with phpredis or Predis.
+Both directions of the graph are stored as sets, so finding the pages behind a tag
+is one `SMEMBERS` per tag and a save never scans anything. Keys are prefixed with
+`cache_invalidation:{host of APP_URL}:`, so sites sharing a Redis server keep
+separate graphs; set `CACHE_INVALIDATION_REDIS_PREFIX` if two sites share a host.
+
+Keep it out of a database that gets flushed on its own schedule. The graph has to
+live exactly as long as the static cache does: a graph that vanishes leaves every
+cached page untracked, which is safe but clears the whole cache on the next save.
 
 ## Data from outside Statamic
 

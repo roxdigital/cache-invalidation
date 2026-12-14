@@ -4,11 +4,13 @@ declare(strict_types=1);
 
 namespace RoxDigital\CacheInvalidation;
 
+use Illuminate\Contracts\Redis\Factory as RedisFactory;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Queue\Events\JobProcessing;
 use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Facade;
+use Illuminate\Support\Str;
 use RoxDigital\CacheInvalidation\Blade\CacheTagsDirective;
 use RoxDigital\CacheInvalidation\Cachers\TrackingApplicationCacher;
 use RoxDigital\CacheInvalidation\Cachers\TrackingFileCacher;
@@ -23,6 +25,7 @@ use RoxDigital\CacheInvalidation\Graph\ClearGraphWhenCacheCleared;
 use RoxDigital\CacheInvalidation\Graph\DatabaseGraph;
 use RoxDigital\CacheInvalidation\Graph\DependencyGraph;
 use RoxDigital\CacheInvalidation\Graph\NullGraph;
+use RoxDigital\CacheInvalidation\Graph\RedisGraph;
 use RoxDigital\CacheInvalidation\Graph\SqliteGraph;
 use RoxDigital\CacheInvalidation\Http\AddCacheTagsHeader;
 use RoxDigital\CacheInvalidation\Invalidation\GraphInvalidator;
@@ -231,6 +234,11 @@ class ServiceProvider extends AddonServiceProvider
             'database' => new DatabaseGraph(
                 $app->make(DatabaseManager::class),
                 $app['config']->get('cache_invalidation.database_connection'),
+            ),
+            'redis' => new RedisGraph(
+                $app->make(RedisFactory::class),
+                $app['config']->get('cache_invalidation.redis_connection'),
+                $this->redisPrefix(),
             ),
             'null' => new NullGraph,
             default => new SqliteGraph($app->make(DatabaseManager::class), $this->sqlitePath()),
@@ -571,6 +579,23 @@ class ServiceProvider extends AddonServiceProvider
     private function graphDriver(): string
     {
         return (string) ($this->app['config']->get('cache_invalidation.driver') ?: 'sqlite');
+    }
+
+    /**
+     * Keyed on the site's host by default, so two sites sharing one Redis do not
+     * read each other's graph — and stable across deploys, unlike a path.
+     */
+    private function redisPrefix(): string
+    {
+        $configured = $this->app['config']->get('cache_invalidation.redis_prefix');
+
+        if (is_string($configured) && $configured !== '') {
+            return $configured;
+        }
+
+        $host = parse_url((string) $this->app['config']->get('app.url'), PHP_URL_HOST) ?: 'app';
+
+        return 'cache_invalidation:'.Str::slug($host).':';
     }
 
     /**

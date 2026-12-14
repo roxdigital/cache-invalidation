@@ -70,6 +70,8 @@ final class PrunesAndCompactsTest extends TestCase
     #[Test]
     public function compacting_reclaims_the_file_and_leaves_the_rows_alone(): void
     {
+        $this->requireSqliteDriver();
+
         for ($i = 0; $i < 4000; $i++) {
             $this->graph->record("https://site.test/page-{$i}", ['entry:'.$i, 'global:footer']);
         }

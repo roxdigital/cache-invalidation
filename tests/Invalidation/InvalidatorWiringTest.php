@@ -182,6 +182,8 @@ final class InvalidatorWiringTest extends TestCase
     #[Test]
     public function it_resolves_the_configured_graph_driver(): void
     {
+        config(['cache_invalidation.driver' => 'sqlite']);
+        app()->forgetInstance(DependencyGraph::class);
         $this->assertInstanceOf(SqliteGraph::class, app(DependencyGraph::class));
 
         config(['cache_invalidation.driver' => 'null']);
@@ -191,6 +193,10 @@ final class InvalidatorWiringTest extends TestCase
         config(['cache_invalidation.driver' => 'database']);
         app()->forgetInstance(DependencyGraph::class);
         $this->assertInstanceOf(DatabaseGraph::class, app(DependencyGraph::class));
+
+        config(['cache_invalidation.driver' => 'redis']);
+        app()->forgetInstance(DependencyGraph::class);
+        $this->assertInstanceOf(\RoxDigital\CacheInvalidation\Graph\RedisGraph::class, app(DependencyGraph::class));
     }
 
     #[Test]

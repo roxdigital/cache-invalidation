@@ -27,6 +27,11 @@ return [
     |            has one and you would rather keep the graph there. Requires
     |            `php artisan migrate`.
     |
+    | "redis"    Keeps the graph in Redis. Pick this when web and queue run on
+    |            different machines, where a SQLite file cannot be shared, or
+    |            when you would rather not put the graph in the app database.
+    |            Needs a Redis connection in config/database.php.
+    |
     | "null"     Records nothing. Every invalidation then falls back to clearing
     |            any cached URL the graph does not know about, which means the
     |            whole cache. Useful to rule the addon out while debugging.
@@ -57,6 +62,24 @@ return [
     */
 
     'database_connection' => null,
+
+    /*
+    |--------------------------------------------------------------------------
+    | Redis driver connection and prefix
+    |--------------------------------------------------------------------------
+    |
+    | A null connection uses the default one from config/database.php. The prefix
+    | defaults to one derived from APP_URL, so sites sharing a Redis server keep
+    | separate graphs. Set it explicitly if two sites share a host.
+    |
+    | Keep the graph out of a database that something flushes on deploy: it has
+    | to live exactly as long as the static cache does.
+    |
+    */
+
+    'redis_connection' => env('CACHE_INVALIDATION_REDIS_CONNECTION'),
+
+    'redis_prefix' => env('CACHE_INVALIDATION_REDIS_PREFIX'),
 
     /*
     |--------------------------------------------------------------------------
