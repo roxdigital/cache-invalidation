@@ -1,6 +1,6 @@
 <script setup>
 import { computed, ref } from 'vue';
-import { Head, router } from '@statamic/cms/inertia';
+import { Head, Link, router } from '@statamic/cms/inertia';
 import {
     Alert,
     Badge,
@@ -44,13 +44,8 @@ const kinds = {
     asset: 'Assets',
     'asset-container': 'Asset containers',
     origin: 'Localizations',
+    other: 'Other',
 };
-
-const coverage = computed(() => {
-    const { cached, tracked } = props.stats;
-
-    return cached === 0 ? 0 : Math.round((tracked / cached) * 100);
-});
 
 const dependsOnEverything = computed(() => props.result?.tags?.includes('*'));
 
@@ -123,28 +118,11 @@ function hidden(items) {
 
         <template v-else>
             <!-- At a glance -->
-            <div class="mb-3 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <div class="mb-3 grid grid-cols-1 gap-4 lg:grid-cols-3">
                 <Card class="space-y-1">
                     <div class="text-sm text-gray-600 dark:text-gray-400">{{ __('Cached pages') }}</div>
                     <div class="text-3xl font-semibold tabular-nums text-gray-950 dark:text-white">{{ stats.cached.toLocaleString() }}</div>
                     <div class="text-xs text-gray-500">{{ __('in the static cache') }}</div>
-                </Card>
-
-                <Card class="space-y-1">
-                    <div class="text-sm text-gray-600 dark:text-gray-400">{{ __('Pages with known dependencies') }}</div>
-                    <div class="text-3xl font-semibold tabular-nums text-gray-950 dark:text-white">
-                        {{ stats.cached === 0 ? '–' : `${coverage}%` }}
-                    </div>
-                    <div class="mt-1 h-1.5 overflow-hidden rounded-full bg-gray-200 dark:bg-gray-800">
-                        <div
-                            class="h-full rounded-full bg-primary transition-all"
-                            :class="{ 'bg-amber-500': coverage < 100 }"
-                            :style="{ width: `${coverage}%` }"
-                        />
-                    </div>
-                    <div class="text-xs text-gray-500">
-                        {{ __(':tracked of :cached cached pages', { tracked: stats.tracked, cached: stats.cached }) }}
-                    </div>
                 </Card>
 
                 <Card class="space-y-1">
@@ -272,23 +250,39 @@ function hidden(items) {
                 </Card>
             </Panel>
 
-            <Panel v-for="(tags, group) in result.groups" :key="group" :heading="kind(group)" class="mt-6">
+            <Panel v-for="(group, kindName) in result.groups" :key="kindName" :heading="kind(kindName)" class="mt-6">
                 <template #header-actions>
-                    <Badge :text="String(tags.length)" size="sm" pill />
+                    <Badge :text="String(group.count)" size="sm" pill />
                 </template>
 
                 <Card>
                     <Table>
                         <TableRows>
-                            <TableRow v-for="tag in shown(tags)" :key="tag">
-                                <TableCell class="font-mono text-sm break-all">
-                                    <span class="text-gray-500">{{ splitTag(tag).prefix }}</span>{{ splitTag(tag).value }}
+                            <TableRow v-for="item in group.items" :key="item.tag">
+                                <TableCell>
+                                    <div class="flex items-center justify-between gap-4">
+                                        <div class="min-w-0">
+                                            <template v-if="item.label">
+                                                <Link
+                                                    v-if="item.url"
+                                                    :href="item.url"
+                                                    class="font-medium text-gray-950 hover:text-primary dark:text-white"
+                                                >{{ item.label }}</Link>
+                                                <span v-else class="font-medium text-gray-950 dark:text-white">{{ item.label }}</span>
+                                                <span v-if="item.hint" class="ml-2 text-xs text-gray-500">{{ item.hint }}</span>
+                                            </template>
+                                            <span v-else class="font-mono text-sm break-all">
+                                                <span class="text-gray-500">{{ splitTag(item.tag).prefix }}</span>{{ splitTag(item.tag).value }}
+                                            </span>
+                                        </div>
+                                        <span v-if="item.label" class="hidden shrink-0 font-mono text-xs text-gray-400 lg:block">{{ item.tag }}</span>
+                                    </div>
                                 </TableCell>
                             </TableRow>
                         </TableRows>
                     </Table>
 
-                    <Text v-if="hidden(tags) > 0" class="mt-3" variant="subtle" :text="__('…and :count more', { count: hidden(tags) })" />
+                    <Text v-if="group.hidden > 0" class="mt-3" variant="subtle" :text="__('…and :count more', { count: group.hidden })" />
                 </Card>
             </Panel>
         </template>
