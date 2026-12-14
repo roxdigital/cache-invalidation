@@ -6,6 +6,7 @@ namespace RoxDigital\CacheInvalidation;
 
 use Illuminate\Contracts\Redis\Factory as RedisFactory;
 use Illuminate\Database\DatabaseManager;
+use Illuminate\Http\Request;
 use Illuminate\Queue\Events\JobProcessing;
 use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\Event;
@@ -49,6 +50,7 @@ use RoxDigital\CacheInvalidation\Recording\TrackingNavTreeRepository;
 use RoxDigital\CacheInvalidation\Recording\TrackingTermRepository;
 use RoxDigital\CacheInvalidation\Recording\TrackingVariables;
 use RoxDigital\CacheInvalidation\Support\Coverage;
+use RoxDigital\CacheInvalidation\Support\Overview;
 use Statamic\Assets\QueryBuilder as AssetQueryBuilder;
 use Statamic\Contracts\Assets\AssetRepository as AssetRepositoryContract;
 use Statamic\Contracts\Assets\QueryBuilder as AssetQueryBuilderContract;
@@ -62,6 +64,7 @@ use Statamic\Contracts\Taxonomies\TermRepository as TermRepositoryContract;
 use Statamic\Events\EntrySaving;
 use Statamic\Events\StaticCacheCleared;
 use Statamic\Facades\StaticCache;
+use Statamic\Facades\Utility;
 use Statamic\Providers\AddonServiceProvider;
 use Statamic\Stache\Query\EntryQueryBuilder;
 use Statamic\Stache\Stache;
@@ -75,7 +78,11 @@ use Statamic\StaticCaching\StaticCacheManager;
 
 class ServiceProvider extends AddonServiceProvider
 {
+    public const UTILITY = 'cache-invalidation';
+
     protected $config = false;
+
+    protected $viewNamespace = 'cache-invalidation';
 
     protected $commands = [
         AffectedCommand::class,
@@ -133,6 +140,37 @@ class ServiceProvider extends AddonServiceProvider
         Event::listen(EntrySaving::class, [UriChanges::class, 'rememberStoredState']);
 
         Blade::directive('cachetags', CacheTagsDirective::compile(...));
+
+        $this->registerUtility();
+    }
+
+    /**
+     * The same answers as `why` and `affected`, for editors who do not use a
+     * terminal. Registered through extend() so Statamic grants the
+     * "access cache-invalidation utility" permission along with it.
+     */
+    private function registerUtility(): void
+    {
+        Utility::extend(function (): void {
+            Utility::register(self::UTILITY)
+                ->title(__('Cache dependencies'))
+                ->icon('layers-stacks')
+                ->description(__('See which pages depend on a piece of content, and what a save would clear.'))
+                ->view(
+                    'cache-invalidation::utility',
+                    fn (Request $request): array => ['data' => $this->app->make(Overview::class)->data($request->query('q'))],
+                );
+        });
+    }
+
+    /**
+     * @param  array<string, string>  $query
+     */
+    public static function utilityUrl(array $query = []): string
+    {
+        $url = Utility::find(self::UTILITY)->url();
+
+        return $query === [] ? $url : $url.'?'.http_build_query($query);
     }
 
     /**

@@ -148,6 +148,22 @@ before install and any recorder bug, so the failure mode is over-invalidation th
 heals after one render rather than a page that stays stale unnoticed. Right after a
 deploy that is every page; it drops to zero as pages render.
 
+## Control Panel
+
+**Utilities → Cache dependencies** answers the same two questions as `why` and
+`affected`, for editors who do not use a terminal. It shows how many cached pages
+have recorded dependencies, and one box looks things up:
+
+- an entry, term or asset id, a global or form handle, or a tag like
+  `collection:articles` lists the pages saving it would clear;
+- a page URL or path (`/over-ons`) lists what that page depends on, grouped by kind.
+
+Entries, terms and assets also get a **Cache dependencies** action in their
+listings, which opens the page with that item already looked up.
+
+Access is the `access cache-invalidation utility` permission, which super users
+have and other roles can be given in the usual way.
+
 ## Commands
 
 ```bash
