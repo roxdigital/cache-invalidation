@@ -2,6 +2,36 @@
 
 All notable changes to this project will be documented in this file.
 
+## [2.2.0] - 2026-12-14
+
+A Redis graph driver, a Control Panel view of what pages depend on, and an event
+for host apps. Nothing to change on upgrade.
+
+### Added
+
+- **Redis graph driver.** `CACHE_INVALIDATION_DRIVER=redis` keeps the graph in
+  Redis, for deploys where web and queue run on different machines and a SQLite
+  file cannot be shared. Both directions are stored as sets, so a lookup is one
+  `SMEMBERS` per tag and a save never scans. Works with phpredis and Predis, uses
+  the default Redis connection unless `redis_connection` says otherwise, and keys
+  are prefixed from `APP_URL` so sites can share a server (`redis_prefix`
+  overrides it). `doctor` reports the connection. The whole test suite runs
+  against it in CI.
+- **Cache dependencies utility.** Utilities → Cache dependencies shows how many
+  cached pages have recorded dependencies, and looks up either what saving an
+  entry, term, asset, global, form or tag would clear, or what a given page
+  depends on. Entries, terms and assets get a matching "Cache dependencies"
+  action in their listings. It has its own `access cache-invalidation utility`
+  permission.
+- **`PageDependenciesRecorded` event**, dispatched with the URL and tags when a
+  page enters the static cache. Never fires on a cached hit; a listener that
+  throws is logged and cannot break the render.
+
+### Changed
+
+- `cache-invalidation:why` and `cache-invalidation:affected` now share their
+  lookups with the Control Panel. Their output is unchanged.
+
 ## [2.1.0] - 2026-12-01
 
 Multisite and `statamic/eloquent-driver` are now supported out of the box, and
