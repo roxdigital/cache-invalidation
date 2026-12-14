@@ -65,7 +65,9 @@ final class UtilityTest extends TestCase
 
         $this->assertSame('page', $result['type']);
         $this->assertTrue($result['cached']);
-        $this->assertSame(['entry' => ['entry:1'], 'global' => ['global:footer']], $result['groups']);
+        $this->assertSame(['entry', 'global'], array_keys($result['groups']));
+        $this->assertSame(1, $result['groups']['entry']['count']);
+        $this->assertSame('entry:1', $result['groups']['entry']['items'][0]['tag']);
     }
 
     #[Test]

@@ -24,6 +24,7 @@ final class Overview
         private readonly DependencyGraph $graph,
         private readonly CachedUrls $cached,
         private readonly Inspector $inspector,
+        private readonly Relations $relations,
     ) {}
 
     /**
@@ -118,6 +119,37 @@ final class Overview
             return ['type' => 'unknown'];
         }
 
-        return ['type' => 'page', ...$page, 'groups' => Inspector::group($page['tags'])];
+        return ['type' => 'page', ...$page, 'groups' => $this->groups($page['tags'])];
+    }
+
+    /**
+     * A page's dependencies by kind, each with a name and a link where the
+     * content still exists. Only what is shown is looked up: a page that reads
+     * thousands of entries does not cost thousands of lookups.
+     *
+     * @param  list<string>  $tags
+     * @return array<string, array{count: int, hidden: int, items: list<array{tag: string, label: ?string, hint: ?string, url: ?string}>}>
+     */
+    private function groups(array $tags): array
+    {
+        $groups = [];
+
+        foreach (Inspector::group($tags) as $kind => $members) {
+            $shown = array_slice($members, 0, self::LIST_LIMIT);
+            $described = $this->relations->describe($shown);
+
+            $groups[$kind] = [
+                'count' => count($members),
+                'hidden' => count($members) - count($shown),
+                'items' => array_map(fn (string $tag): array => [
+                    'tag' => $tag,
+                    'label' => $described[$tag]['label'] ?? null,
+                    'hint' => $described[$tag]['hint'] ?? null,
+                    'url' => $described[$tag]['url'] ?? null,
+                ], $shown),
+            ];
+        }
+
+        return $groups;
     }
 }
