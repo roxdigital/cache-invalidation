@@ -51,6 +51,45 @@ final class InspectorTest extends TestCase
     }
 
     #[Test]
+    public function a_path_finds_the_page_without_its_host(): void
+    {
+        $this->cache('/about', ['entry:1']);
+
+        foreach (['/about', '/about/', 'about'] as $input) {
+            $page = $this->inspector->page($input);
+
+            $this->assertTrue($page['cached'], $input);
+            $this->assertSame(['entry:1'], $page['tags'], $input);
+        }
+    }
+
+    #[Test]
+    public function a_full_url_still_works_and_a_foreign_host_does_not_match(): void
+    {
+        $this->cache('/about', ['entry:1']);
+        $base = app(Cacher::class)->getBaseUrl();
+
+        $this->assertSame(['entry:1'], $this->inspector->page($base.'/about')['tags']);
+        $this->assertSame([], $this->inspector->page('https://elsewhere.test/about')['tags']);
+    }
+
+    #[Test]
+    public function a_path_is_tried_on_every_site_origin(): void
+    {
+        config(['app.url' => 'http://other.test']);
+        app(\Statamic\Sites\Sites::class)->setSites([
+            'default' => ['name' => 'NL', 'locale' => 'nl_NL', 'url' => 'http://nl.test/'],
+            'en' => ['name' => 'EN', 'locale' => 'en_US', 'url' => 'http://en.test/'],
+        ]);
+        app(\RoxDigital\CacheInvalidation\Graph\DependencyGraph::class)->record('http://en.test/news', ['entry:9']);
+
+        $page = $this->inspector->page('/news');
+
+        $this->assertSame('http://en.test/news', $page['url']);
+        $this->assertSame(['entry:9'], $page['tags']);
+    }
+
+    #[Test]
     public function a_page_that_was_never_rendered_has_no_tags_and_is_not_cached(): void
     {
         $page = $this->inspector->page('https://site.test/never');

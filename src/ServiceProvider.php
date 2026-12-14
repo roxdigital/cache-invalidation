@@ -83,7 +83,7 @@ class ServiceProvider extends AddonServiceProvider
     protected $config = false;
 
     protected $vite = [
-        'input' => ['resources/js/addon.js'],
+        'input' => ['resources/js/addon.js', 'resources/css/addon.css'],
         'publicDirectory' => 'resources/dist',
     ];
 
@@ -143,6 +143,10 @@ class ServiceProvider extends AddonServiceProvider
         Event::listen(EntrySaving::class, [UriChanges::class, 'rememberStoredState']);
 
         Blade::directive('cachetags', CacheTagsDirective::compile(...));
+
+        // JSON strings keyed on the English text, which is also how the Control
+        // Panel's JavaScript looks them up.
+        $this->loadJsonTranslationsFrom(__DIR__ . '/../resources/lang');
 
         $this->registerUtility();
     }

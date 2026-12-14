@@ -6,7 +6,6 @@ namespace RoxDigital\CacheInvalidation\Support;
 
 use RoxDigital\CacheInvalidation\CachedUrls;
 use RoxDigital\CacheInvalidation\Graph\DependencyGraph;
-use Statamic\Facades\URL;
 use Throwable;
 
 /**
@@ -25,6 +24,7 @@ final class Overview
         private readonly DependencyGraph $graph,
         private readonly CachedUrls $cached,
         private readonly Inspector $inspector,
+        private readonly Relations $relations,
     ) {}
 
     /**
@@ -40,11 +40,13 @@ final class Overview
             'limit' => self::LIST_LIMIT,
             'error' => null,
             'stats' => null,
+            'examples' => [],
             'result' => null,
         ];
 
         try {
             $data['stats'] = $this->stats();
+            $data['examples'] = $this->examples();
 
             if ($query !== '') {
                 $data['result'] = $this->lookup($query);
@@ -78,25 +80,76 @@ final class Overview
     }
 
     /**
+     * A few real pages to try, so the box is not an empty guessing game: the
+     * shortest cached paths are the ones an editor recognises.
+     *
+     * @return list<string>
+     */
+    private function examples(): array
+    {
+        $paths = collect($this->cached->all())
+            ->map(fn (string $url): string => (string) (parse_url($url, PHP_URL_PATH) ?: '/'))
+            ->unique()
+            ->sortBy(fn (string $path): int => strlen($path))
+            ->take(3)
+            ->values()
+            ->all();
+
+        return $paths;
+    }
+
+    /**
      * A URL or a path asks about a page; anything else asks what a piece of
-     * content would clear.
+     * content would clear. A bare `diensten/audit` is both shapes at once — a
+     * path without its leading slash — so what is not content is tried as a page.
      *
      * @return array<string, mixed>
      */
     private function lookup(string $query): array
     {
-        if (str_starts_with($query, 'http://') || str_starts_with($query, 'https://') || str_starts_with($query, '/')) {
-            $page = $this->inspector->page(str_starts_with($query, '/') ? URL::makeAbsolute($query) : $query);
-
-            return ['type' => 'page', ...$page, 'groups' => Inspector::group($page['tags'])];
+        if (! Inspector::looksLikePage($query) && ($item = $this->inspector->item($query)) !== null) {
+            return ['type' => 'item', ...$item];
         }
 
-        $item = $this->inspector->item($query);
+        $page = $this->inspector->page($query);
 
-        if ($item === null) {
+        // A bare word that is neither content nor a page the graph has heard of
+        // is a typo, not an empty page.
+        if (! Inspector::looksLikePage($query) && $page['tags'] === [] && ! $page['cached']) {
             return ['type' => 'unknown'];
         }
 
-        return ['type' => 'item', ...$item];
+        return ['type' => 'page', ...$page, 'groups' => $this->groups($page['tags'])];
+    }
+
+    /**
+     * A page's dependencies by kind, each with a name and a link where the
+     * content still exists. Only what is shown is looked up: a page that reads
+     * thousands of entries does not cost thousands of lookups.
+     *
+     * @param  list<string>  $tags
+     * @return array<string, array{count: int, hidden: int, items: list<array{tag: string, label: ?string, hint: ?string, url: ?string}>}>
+     */
+    private function groups(array $tags): array
+    {
+        $groups = [];
+
+        foreach (Inspector::group($tags) as $kind => $members) {
+            $shown = array_slice($members, 0, self::LIST_LIMIT);
+            $described = $this->relations->describe($shown);
+
+            $groups[$kind] = [
+                'count' => count($members),
+                'hidden' => count($members) - count($shown),
+                'items' => array_map(fn (string $tag): array => [
+                    'tag' => $tag,
+                    'label' => $described[$tag]['label'] ?? null,
+                    'hint' => $described[$tag]['hint'] ?? null,
+                    'url' => $described[$tag]['url'] ?? null,
+                ], $shown),
+            ];
+        }
+
+        return $groups;
     }
 }
