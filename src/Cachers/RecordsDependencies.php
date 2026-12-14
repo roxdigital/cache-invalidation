@@ -6,6 +6,7 @@ namespace RoxDigital\CacheInvalidation\Cachers;
 
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
+use RoxDigital\CacheInvalidation\Events\PageDependenciesRecorded;
 use RoxDigital\CacheInvalidation\Graph\DependencyGraph;
 use RoxDigital\CacheInvalidation\Recording\DependencyRecorder;
 use RoxDigital\CacheInvalidation\Support\Coverage;
@@ -50,9 +51,12 @@ trait RecordsDependencies
 
         try {
             app(DependencyGraph::class)->record($url, $tags);
+
+            PageDependenciesRecorded::dispatch($url, $tags);
         } catch (Throwable $e) {
             // Recording is best effort: a visitor's page render must not fail
-            // because the graph could not be written. A missing row leaves the
+            // because the graph could not be written, or because a listener of
+            // PageDependenciesRecorded threw. A missing row leaves the
             // URL untracked, which the safety net clears on the next save, so
             // the failure mode is over-invalidation rather than stale content.
             Log::warning('Could not record cache dependencies for ['.$url.']: '.$e->getMessage());

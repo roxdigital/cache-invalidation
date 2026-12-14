@@ -338,6 +338,24 @@ Unlike a content save, this does not sweep up cached URLs that are missing from 
 graph. That safety net exists so routine editing can never leave a page stale;
 applying it here would make a targeted call clear everything right after a deploy.
 
+## Events
+
+`RoxDigital\CacheInvalidation\Events\PageDependenciesRecorded` is dispatched when a
+page enters the static cache and its dependencies are written to the graph. It
+carries the absolute `url` and the `tags` the render read, and never fires on a
+cached hit.
+
+```php
+use RoxDigital\CacheInvalidation\Events\PageDependenciesRecorded;
+
+Event::listen(function (PageDependenciesRecorded $event) {
+    logger()->info("{$event->url} reads ".count($event->tags).' things');
+});
+```
+
+A listener that throws is logged and ignored: the page is cached and recorded
+either way.
+
 ## Upgrading from 1.x
 
 Delete the rule keys from `config/cache_invalidation.php` — all of them are gone.

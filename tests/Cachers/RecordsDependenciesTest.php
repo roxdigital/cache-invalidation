@@ -6,9 +6,11 @@ namespace RoxDigital\CacheInvalidation\Tests\Cachers;
 
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Facades\Event;
 use PHPUnit\Framework\Attributes\Test;
 use RoxDigital\CacheInvalidation\Cachers\TrackingApplicationCacher;
 use RoxDigital\CacheInvalidation\Cachers\TrackingFileCacher;
+use RoxDigital\CacheInvalidation\Events\PageDependenciesRecorded;
 use RoxDigital\CacheInvalidation\Tests\TestCase;
 use Statamic\StaticCaching\Cacher;
 use Statamic\StaticCaching\Cachers\AbstractCacher;
@@ -102,6 +104,52 @@ final class RecordsDependenciesTest extends TestCase
 
         $this->assertSame([], $this->graph->tagsFor($url));
         $this->assertSame([$url], $this->graph->untracked([$url]));
+    }
+
+    #[Test]
+    public function caching_a_page_announces_what_it_depends_on(): void
+    {
+        Event::fake([PageDependenciesRecorded::class]);
+
+        $cacher = app(Cacher::class);
+        $this->recorder->add('entry:1', 'global:footer');
+
+        $request = Request::create('http://localhost/about');
+        $cacher->cachePage($request, new Response('<html></html>'));
+
+        Event::assertDispatched(
+            PageDependenciesRecorded::class,
+            fn (PageDependenciesRecorded $event): bool => $event->url === $cacher->getUrl($request)
+                && $event->tags === ['entry:1', 'global:footer'],
+        );
+    }
+
+    #[Test]
+    public function an_excluded_url_announces_nothing(): void
+    {
+        Event::fake([PageDependenciesRecorded::class]);
+        config(['statamic.static_caching.exclude.urls' => ['/private']]);
+
+        app(Cacher::class)->cachePage(Request::create('http://localhost/private'), new Response('<html></html>'));
+
+        Event::assertNotDispatched(PageDependenciesRecorded::class);
+    }
+
+    #[Test]
+    public function a_listener_that_throws_does_not_break_the_page_render(): void
+    {
+        Event::listen(PageDependenciesRecorded::class, function (): void {
+            throw new \RuntimeException('listener failed');
+        });
+
+        $cacher = app(Cacher::class);
+        $this->recorder->add('entry:1');
+
+        $request = Request::create('http://localhost/about');
+        $cacher->cachePage($request, new Response('<html></html>'));
+
+        // The row was written before the listener ran, so invalidation is unaffected.
+        $this->assertSame(['entry:1'], $this->graph->tagsFor($cacher->getUrl($request)));
     }
 
     #[Test]
