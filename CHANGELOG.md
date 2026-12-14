@@ -32,6 +32,23 @@ for host apps. Nothing to change on upgrade.
 - `cache-invalidation:why` and `cache-invalidation:affected` now share their
   lookups with the Control Panel. Their output is unchanged.
 
+## [2.1.2] - 2026-12-09
+
+### Fixed
+
+- A site that keeps forms in files but stores form submissions with
+  `statamic/eloquent-driver` could no longer save a submission: the form
+  repository swap re-applied the file-backed `Submission` binding over the
+  Eloquent one, so saving failed with `Call to undefined method
+  Statamic\Forms\Submission::toModel()`. Swapping a repository no longer
+  re-applies its bindings; the original registration already made them.
+
+## [2.1.1] - 2026-12-09
+
+### Fixed
+
+- With `share_errors` enabled, an error page served from the shared copy and cached under its real URL (for example a second 404) now inherits the shared page's dependencies. Before, it only recorded the lookup that resolved the URL, so saving a navigation or global left that copy stale.
+
 ## [2.1.0] - 2026-12-01
 
 Multisite and `statamic/eloquent-driver` are now supported out of the box, and
