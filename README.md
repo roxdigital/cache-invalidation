@@ -148,6 +148,26 @@ before install and any recorder bug, so the failure mode is over-invalidation th
 heals after one render rather than a page that stays stale unnoticed. Right after a
 deploy that is every page; it drops to zero as pages render.
 
+## Control Panel
+
+**Utilities → Cache dependencies** answers the same two questions as `why` and
+`affected`, for editors who do not use a terminal. It shows how many cached pages
+have recorded dependencies, and one box looks things up:
+
+- an entry, term or asset id, a global or form handle, or a tag like
+  `collection:articles` lists the pages saving it would clear;
+- a page URL or path (`/over-ons`) lists what that page depends on, grouped by kind.
+
+Entries, terms and assets also get a **Cache dependencies** action in their
+listings, which opens the page with that item already looked up.
+
+The page is built from Statamic's own UI components, so it follows the Control
+Panel's theme. Its assets are compiled and committed (`resources/dist`); after
+changing `resources/js`, rebuild with `npm install && npm run build`.
+
+Access is the `access cache-invalidation utility` permission, which super users
+have and other roles can be given in the usual way.
+
 ## Commands
 
 ```bash
@@ -299,19 +319,38 @@ php artisan vendor:publish --tag=cache-invalidation-config
 
 | Key | Default | Effect |
 |-----|---------|--------|
-| `driver` | `sqlite` | `sqlite`, `database` or `null` |
+| `driver` | `sqlite` | `sqlite`, `database`, `redis` or `null` |
 | `sqlite_path` | `storage/statamic/cache-invalidation.sqlite` | |
 | `database_connection` | `null` | Connection for the `database` driver |
+| `redis_connection` | `null` | Connection from `config/database.php` for the `redis` driver; `null` is the default one |
+| `redis_prefix` | derived from `APP_URL` | Key prefix for the `redis` driver |
 | `debug` | `false` | `X-Cache-Tags` header |
 
 `sqlite` owns its own connection and creates its file and schema on first write, so
 it needs no `DB_CONNECTION`. `database` keeps the graph in your app database
-instead and needs `php artisan migrate`. `null` records nothing, which clears the
+instead and needs `php artisan migrate`. `redis` keeps it in Redis (see below).
+`null` records nothing, which clears the
 whole cache on every save — a conservative fallback, not a production driver.
 
 > The graph must be visible to every process that renders or invalidates pages. On
 > a single server that is automatic; if web and queue run on separate filesystems,
-> use `database`.
+> use `database` or `redis`.
+
+### Redis
+
+```dotenv
+CACHE_INVALIDATION_DRIVER=redis
+```
+
+Uses the default connection from `config/database.php`, with phpredis or Predis.
+Both directions of the graph are stored as sets, so finding the pages behind a tag
+is one `SMEMBERS` per tag and a save never scans anything. Keys are prefixed with
+`cache_invalidation:{host of APP_URL}:`, so sites sharing a Redis server keep
+separate graphs; set `CACHE_INVALIDATION_REDIS_PREFIX` if two sites share a host.
+
+Keep it out of a database that gets flushed on its own schedule. The graph has to
+live exactly as long as the static cache does: a graph that vanishes leaves every
+cached page untracked, which is safe but clears the whole cache on the next save.
 
 ## Data from outside Statamic
 
@@ -337,6 +376,24 @@ cannot collide with a built-in. It works with built-in tags too, so
 Unlike a content save, this does not sweep up cached URLs that are missing from the
 graph. That safety net exists so routine editing can never leave a page stale;
 applying it here would make a targeted call clear everything right after a deploy.
+
+## Events
+
+`RoxDigital\CacheInvalidation\Events\PageDependenciesRecorded` is dispatched when a
+page enters the static cache and its dependencies are written to the graph. It
+carries the absolute `url` and the `tags` the render read, and never fires on a
+cached hit.
+
+```php
+use RoxDigital\CacheInvalidation\Events\PageDependenciesRecorded;
+
+Event::listen(function (PageDependenciesRecorded $event) {
+    logger()->info("{$event->url} reads ".count($event->tags).' things');
+});
+```
+
+A listener that throws is logged and ignored: the page is cached and recorded
+either way.
 
 ## Upgrading from 1.x
 

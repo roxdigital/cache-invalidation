@@ -54,6 +54,47 @@ abstract class TestCase extends AddonTestCase
         // production site sees, and which hides how slug changes are detected.
         $app['config']->set('cache.stores.array.serialize', true);
         $app['config']->set('cache_invalidation.sqlite_path', $this->sqlitePath());
+
+        $this->configureRedisGraph($app);
+    }
+
+    /**
+     * The whole suite can run against the Redis driver instead of SQLite:
+     *
+     *     CACHE_INVALIDATION_TEST_DRIVER=redis REDIS_PORT=6390 composer test
+     *
+     * Every test goes through the DependencyGraph contract, so this exercises
+     * the driver the way the addon uses it rather than in isolation. Uses
+     * database 15 and its own prefix, and flushes only that prefix.
+     */
+    private function configureRedisGraph($app): void
+    {
+        if (getenv('CACHE_INVALIDATION_TEST_DRIVER') !== 'redis') {
+            return;
+        }
+
+        $app['config']->set('database.redis', [
+            'client' => extension_loaded('redis') ? 'phpredis' : 'predis',
+            'default' => [
+                'host' => getenv('REDIS_HOST') ?: '127.0.0.1',
+                'port' => (int) (getenv('REDIS_PORT') ?: 6379),
+                'database' => 15,
+            ],
+        ]);
+
+        $app['config']->set('cache_invalidation.driver', 'redis');
+        $app['config']->set('cache_invalidation.redis_prefix', 'cache_invalidation_test:');
+    }
+
+    /**
+     * For tests about the SQLite file itself, which have nothing to say about
+     * another driver when the suite is run against it.
+     */
+    protected function requireSqliteDriver(): void
+    {
+        if (getenv('CACHE_INVALIDATION_TEST_DRIVER') === 'redis') {
+            $this->markTestSkipped('Specific to the sqlite driver.');
+        }
     }
 
     protected function sqlitePath(): string

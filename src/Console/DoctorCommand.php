@@ -84,6 +84,11 @@ final class DoctorCommand extends Command
             $failed = $failed || ! $writable;
         }
 
+        if ($driver === 'redis') {
+            $connection = (string) (config('cache_invalidation.redis_connection') ?: 'default');
+            $this->check('Redis connection', $connection, true);
+        }
+
         if (! $failed) {
             $cachedUrls = $cached->all();
             $untracked = count(array_diff($cachedUrls, $graph->urls()));

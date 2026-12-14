@@ -13,6 +13,8 @@ final class SqliteGraphTest extends TestCase
     #[Test]
     public function it_creates_its_own_schema_without_a_configured_database(): void
     {
+        $this->requireSqliteDriver();
+
         config(['database.default' => 'nonexistent']);
 
         $this->graph->record('https://site.test/a', ['entry:1']);

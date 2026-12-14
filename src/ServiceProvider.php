@@ -4,11 +4,14 @@ declare(strict_types=1);
 
 namespace RoxDigital\CacheInvalidation;
 
+use Illuminate\Contracts\Redis\Factory as RedisFactory;
 use Illuminate\Database\DatabaseManager;
+use Illuminate\Http\Request;
 use Illuminate\Queue\Events\JobProcessing;
 use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Facade;
+use Illuminate\Support\Str;
 use RoxDigital\CacheInvalidation\Blade\CacheTagsDirective;
 use RoxDigital\CacheInvalidation\Cachers\TrackingApplicationCacher;
 use RoxDigital\CacheInvalidation\Cachers\TrackingFileCacher;
@@ -23,6 +26,7 @@ use RoxDigital\CacheInvalidation\Graph\ClearGraphWhenCacheCleared;
 use RoxDigital\CacheInvalidation\Graph\DatabaseGraph;
 use RoxDigital\CacheInvalidation\Graph\DependencyGraph;
 use RoxDigital\CacheInvalidation\Graph\NullGraph;
+use RoxDigital\CacheInvalidation\Graph\RedisGraph;
 use RoxDigital\CacheInvalidation\Graph\SqliteGraph;
 use RoxDigital\CacheInvalidation\Http\AddCacheTagsHeader;
 use RoxDigital\CacheInvalidation\Invalidation\GraphInvalidator;
@@ -46,6 +50,7 @@ use RoxDigital\CacheInvalidation\Recording\TrackingNavTreeRepository;
 use RoxDigital\CacheInvalidation\Recording\TrackingTermRepository;
 use RoxDigital\CacheInvalidation\Recording\TrackingVariables;
 use RoxDigital\CacheInvalidation\Support\Coverage;
+use RoxDigital\CacheInvalidation\Support\Overview;
 use Statamic\Assets\QueryBuilder as AssetQueryBuilder;
 use Statamic\Contracts\Assets\AssetRepository as AssetRepositoryContract;
 use Statamic\Contracts\Assets\QueryBuilder as AssetQueryBuilderContract;
@@ -59,6 +64,7 @@ use Statamic\Contracts\Taxonomies\TermRepository as TermRepositoryContract;
 use Statamic\Events\EntrySaving;
 use Statamic\Events\StaticCacheCleared;
 use Statamic\Facades\StaticCache;
+use Statamic\Facades\Utility;
 use Statamic\Providers\AddonServiceProvider;
 use Statamic\Stache\Query\EntryQueryBuilder;
 use Statamic\Stache\Stache;
@@ -72,7 +78,14 @@ use Statamic\StaticCaching\StaticCacheManager;
 
 class ServiceProvider extends AddonServiceProvider
 {
+    public const UTILITY = 'cache-invalidation';
+
     protected $config = false;
+
+    protected $vite = [
+        'input' => ['resources/js/addon.js'],
+        'publicDirectory' => 'resources/dist',
+    ];
 
     protected $commands = [
         AffectedCommand::class,
@@ -130,6 +143,37 @@ class ServiceProvider extends AddonServiceProvider
         Event::listen(EntrySaving::class, [UriChanges::class, 'rememberStoredState']);
 
         Blade::directive('cachetags', CacheTagsDirective::compile(...));
+
+        $this->registerUtility();
+    }
+
+    /**
+     * The same answers as `why` and `affected`, for editors who do not use a
+     * terminal. Registered through extend() so Statamic grants the
+     * "access cache-invalidation utility" permission along with it.
+     */
+    private function registerUtility(): void
+    {
+        Utility::extend(function (): void {
+            Utility::register(self::UTILITY)
+                ->title(__('Cache dependencies'))
+                ->icon('layers-stacks')
+                ->description(__('See which pages depend on a piece of content, and what a save would clear.'))
+                ->inertia(
+                    'cache-invalidation::Overview',
+                    fn (Request $request): array => $this->app->make(Overview::class)->data($request->query('q')),
+                );
+        });
+    }
+
+    /**
+     * @param  array<string, string>  $query
+     */
+    public static function utilityUrl(array $query = []): string
+    {
+        $url = Utility::find(self::UTILITY)->url();
+
+        return $query === [] ? $url : $url.'?'.http_build_query($query);
     }
 
     /**
@@ -231,6 +275,11 @@ class ServiceProvider extends AddonServiceProvider
             'database' => new DatabaseGraph(
                 $app->make(DatabaseManager::class),
                 $app['config']->get('cache_invalidation.database_connection'),
+            ),
+            'redis' => new RedisGraph(
+                $app->make(RedisFactory::class),
+                $app['config']->get('cache_invalidation.redis_connection'),
+                $this->redisPrefix(),
             ),
             'null' => new NullGraph,
             default => new SqliteGraph($app->make(DatabaseManager::class), $this->sqlitePath()),
@@ -577,6 +626,23 @@ class ServiceProvider extends AddonServiceProvider
     private function graphDriver(): string
     {
         return (string) ($this->app['config']->get('cache_invalidation.driver') ?: 'sqlite');
+    }
+
+    /**
+     * Keyed on the site's host by default, so two sites sharing one Redis do not
+     * read each other's graph — and stable across deploys, unlike a path.
+     */
+    private function redisPrefix(): string
+    {
+        $configured = $this->app['config']->get('cache_invalidation.redis_prefix');
+
+        if (is_string($configured) && $configured !== '') {
+            return $configured;
+        }
+
+        $host = parse_url((string) $this->app['config']->get('app.url'), PHP_URL_HOST) ?: 'app';
+
+        return 'cache_invalidation:'.Str::slug($host).':';
     }
 
     /**
