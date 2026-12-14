@@ -6,7 +6,6 @@ namespace RoxDigital\CacheInvalidation\Support;
 
 use RoxDigital\CacheInvalidation\CachedUrls;
 use RoxDigital\CacheInvalidation\Graph\DependencyGraph;
-use Statamic\Facades\URL;
 use Throwable;
 
 /**
@@ -79,24 +78,25 @@ final class Overview
 
     /**
      * A URL or a path asks about a page; anything else asks what a piece of
-     * content would clear.
+     * content would clear. A bare `diensten/audit` is both shapes at once — a
+     * path without its leading slash — so what is not content is tried as a page.
      *
      * @return array<string, mixed>
      */
     private function lookup(string $query): array
     {
-        if (str_starts_with($query, 'http://') || str_starts_with($query, 'https://') || str_starts_with($query, '/')) {
-            $page = $this->inspector->page(str_starts_with($query, '/') ? URL::makeAbsolute($query) : $query);
-
-            return ['type' => 'page', ...$page, 'groups' => Inspector::group($page['tags'])];
+        if (! Inspector::looksLikePage($query) && ($item = $this->inspector->item($query)) !== null) {
+            return ['type' => 'item', ...$item];
         }
 
-        $item = $this->inspector->item($query);
+        $page = $this->inspector->page($query);
 
-        if ($item === null) {
+        // A bare word that is neither content nor a page the graph has heard of
+        // is a typo, not an empty page.
+        if (! Inspector::looksLikePage($query) && $page['tags'] === [] && ! $page['cached']) {
             return ['type' => 'unknown'];
         }
 
-        return ['type' => 'item', ...$item];
+        return ['type' => 'page', ...$page, 'groups' => Inspector::group($page['tags'])];
     }
 }

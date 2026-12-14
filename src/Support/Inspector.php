@@ -32,28 +32,99 @@ final class Inspector
     ) {}
 
     /**
+     * What a page depends on, from a full URL or a path.
+     *
+     * A path is tried against every origin the site is served from, because a
+     * cached page is keyed on its absolute URL and an editor types what they see
+     * in the address bar, not the host. The first candidate the graph knows wins;
+     * failing that, the first that is cached; failing that, the first.
+     *
      * @return array{url: string, cached: bool, tags: list<string>}
      */
-    public function page(string $url): array
+    public function page(string $input): array
     {
-        // Statamic keys the cache on the normalised request URL, which may or may
-        // not carry a trailing slash depending on the site. Try both rather than
-        // reporting "not found" for a URL that is plainly cached.
-        $variant = str_ends_with($url, '/') ? rtrim($url, '/') : $url.'/';
+        $cached = $this->cached->all();
+        $first = null;
+        $found = null;
 
-        $tags = $this->graph->tagsFor($url);
+        foreach ($this->candidates($input) as $candidate) {
+            // Statamic keys the cache on the normalised request URL, which may or
+            // may not carry a trailing slash depending on the site. Try both
+            // rather than reporting "not found" for a URL that is plainly cached.
+            foreach ([$candidate, $this->otherSlash($candidate)] as $url) {
+                $tags = $this->graph->tagsFor($url);
+                $isCached = in_array($url, $cached, true);
 
-        if ($tags === [] && $variant !== '') {
-            $tags = $this->graph->tagsFor($variant);
+                $first ??= ['url' => $url, 'cached' => $isCached, 'tags' => $tags];
+
+                if ($tags !== []) {
+                    return ['url' => $url, 'cached' => $isCached, 'tags' => $tags];
+                }
+
+                if ($isCached) {
+                    $found ??= ['url' => $url, 'cached' => true, 'tags' => []];
+                }
+            }
         }
 
-        $cached = $this->cached->all();
+        return $found ?? $first ?? ['url' => $input, 'cached' => false, 'tags' => []];
+    }
 
-        return [
-            'url' => $url,
-            'cached' => in_array($url, $cached, true) || in_array($variant, $cached, true),
-            'tags' => $tags,
-        ];
+    /**
+     * Whether the input names a page rather than a piece of content.
+     */
+    public static function looksLikePage(string $input): bool
+    {
+        return (bool) preg_match('#^(https?:)?//#i', $input) || str_starts_with($input, '/');
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function candidates(string $input): array
+    {
+        $input = trim($input);
+
+        if (preg_match('#^https?://#i', $input)) {
+            return [$input];
+        }
+
+        if (str_starts_with($input, '//')) {
+            return ['https:'.$input, 'http:'.$input];
+        }
+
+        $path = '/'.ltrim($input, '/');
+
+        return array_map(fn (string $origin): string => $origin.$path, $this->origins());
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function origins(): array
+    {
+        $urls = [...$this->cached->domains(), (string) config('app.url')];
+
+        foreach (Site::all() as $site) {
+            $urls[] = (string) $site->absoluteUrl();
+        }
+
+        $origins = [];
+
+        foreach ($urls as $url) {
+            $parts = parse_url($url);
+
+            if (isset($parts['scheme'], $parts['host'])) {
+                $origins[$parts['scheme'].'://'.$parts['host'].(isset($parts['port']) ? ':'.$parts['port'] : '')] = true;
+            }
+        }
+
+        return array_keys($origins);
+    }
+
+    private function otherSlash(string $url): string
+    {
+        return str_ends_with($url, '/') ? rtrim($url, '/') : $url.'/';
     }
 
     /**

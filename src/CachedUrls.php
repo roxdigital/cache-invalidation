@@ -42,13 +42,7 @@ final class CachedUrls
             return [];
         }
 
-        $domains = $this->cacher->getDomains();
-
-        if ($domains->isEmpty()) {
-            $domains = collect([$this->cacher->getBaseUrl()]);
-        }
-
-        return $domains
+        return collect($this->domains())
             ->flatMap(fn (string $domain): array => $this->cacher
                 ->getUrls($domain)
                 ->map(fn (string $url): string => $domain.$url)
@@ -58,5 +52,26 @@ final class CachedUrls
             ->unique()
             ->values()
             ->all();
+    }
+
+    /**
+     * The origins pages are cached under — `https://site.test`, one per domain
+     * on a multi-domain install.
+     *
+     * @return list<string>
+     */
+    public function domains(): array
+    {
+        if (! $this->cacher instanceof AbstractCacher) {
+            return [];
+        }
+
+        $domains = $this->cacher->getDomains();
+
+        if ($domains->isEmpty()) {
+            $domains = collect([$this->cacher->getBaseUrl()]);
+        }
+
+        return $domains->filter()->values()->all();
     }
 }

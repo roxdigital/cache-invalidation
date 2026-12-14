@@ -21,6 +21,8 @@ final class UtilityTest extends TestCase
 {
     use SeedsStaticCache;
 
+    private $superUser = null;
+
     #[Test]
     public function the_utility_is_registered_with_its_own_permission(): void
     {
@@ -64,6 +66,20 @@ final class UtilityTest extends TestCase
         $this->assertSame('page', $result['type']);
         $this->assertTrue($result['cached']);
         $this->assertSame(['entry' => ['entry:1'], 'global' => ['global:footer']], $result['groups']);
+    }
+
+    #[Test]
+    public function a_page_can_be_looked_up_by_relative_path_absolute_url_or_bare_path(): void
+    {
+        $this->cache('/about', ['entry:1']);
+        $base = app(\Statamic\StaticCaching\Cacher::class)->getBaseUrl();
+
+        foreach (['/about', $base.'/about', 'about'] as $query) {
+            $result = $this->page(['q' => $query])['props']['result'];
+
+            $this->assertSame('page', $result['type'], $query);
+            $this->assertSame(['entry:1'], $result['tags'], $query);
+        }
     }
 
     #[Test]
@@ -131,7 +147,8 @@ final class UtilityTest extends TestCase
      */
     private function page(array $query): array
     {
-        $this->actingAs(User::make()->makeSuper()->save());
+        // One user for the whole test: a second needs Statamic Pro.
+        $this->actingAs($this->superUser ??= User::make()->makeSuper()->save());
 
         return $this->get(
             Utility::find(ServiceProvider::UTILITY)->url().($query ? '?'.http_build_query($query) : ''),
