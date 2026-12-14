@@ -2,6 +2,29 @@
 
 All notable changes to this project will be documented in this file.
 
+## [2.3.0] - 2026-12-14
+
+The Cache dependencies utility is redesigned, translated, and shows names instead
+of ids. Nothing to change on upgrade.
+
+### Added
+
+- **Names and links for dependencies.** A page's dependencies are listed by title
+  (entries, terms, assets, collections, globals, navigations, forms) with the
+  collection and site as a hint, and each links to its Control Panel page. The raw
+  tag is still shown, and anything deleted since the page was cached stays as its
+  tag.
+- **Dutch translation** of the utility, the action and the page.
+- **Relative and absolute lookups.** `/contact`, `contact` and a full URL all find
+  the page, on every site origin and with or without a trailing slash. `why`
+  accepts the same.
+
+### Changed
+
+- The utility page was redesigned: three stat cards, dependencies grouped by kind,
+  clickable example pages, and styling on the Control Panel's own theme so it
+  follows light and dark mode.
+
 ## [2.2.0] - 2026-12-14
 
 A Redis graph driver, a Control Panel view of what pages depend on, and an event
