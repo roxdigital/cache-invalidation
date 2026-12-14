@@ -1,6 +1,11 @@
 {
+  "resources/css/addon.css": {
+    "file": "assets/addon-BGFKthdB.css",
+    "src": "resources/css/addon.css",
+    "isEntry": true
+  },
   "resources/js/addon.js": {
-    "file": "assets/addon-CFA468qp.js",
+    "file": "assets/addon-HNm_1Tne.js",
     "name": "addon",
     "src": "resources/js/addon.js",
     "isEntry": true

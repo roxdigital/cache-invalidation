@@ -10,6 +10,8 @@
     },
     "devDependencies": {
         "laravel-vite-plugin": "^1.2.0",
-        "vite": "^6.3.4"
+        "vite": "^6.3.4",
+        "@tailwindcss/vite": "^4.1.0",
+        "tailwindcss": "^4.1.0"
     }
 }

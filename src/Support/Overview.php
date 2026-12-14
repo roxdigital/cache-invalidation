@@ -39,11 +39,13 @@ final class Overview
             'limit' => self::LIST_LIMIT,
             'error' => null,
             'stats' => null,
+            'examples' => [],
             'result' => null,
         ];
 
         try {
             $data['stats'] = $this->stats();
+            $data['examples'] = $this->examples();
 
             if ($query !== '') {
                 $data['result'] = $this->lookup($query);
@@ -74,6 +76,25 @@ final class Overview
             'tags' => $stats['tags'],
             'perPage' => $stats['urls'] > 0 ? round($stats['rows'] / $stats['urls'], 1) : 0.0,
         ];
+    }
+
+    /**
+     * A few real pages to try, so the box is not an empty guessing game: the
+     * shortest cached paths are the ones an editor recognises.
+     *
+     * @return list<string>
+     */
+    private function examples(): array
+    {
+        $paths = collect($this->cached->all())
+            ->map(fn (string $url): string => (string) (parse_url($url, PHP_URL_PATH) ?: '/'))
+            ->unique()
+            ->sortBy(fn (string $path): int => strlen($path))
+            ->take(3)
+            ->values()
+            ->all();
+
+        return $paths;
     }
 
     /**
