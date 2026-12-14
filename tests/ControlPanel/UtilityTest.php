@@ -30,42 +30,59 @@ final class UtilityTest extends TestCase
     }
 
     #[Test]
-    public function the_page_shows_the_graph_and_answers_a_lookup(): void
+    public function the_page_is_an_inertia_page_with_the_graph_stats(): void
+    {
+        $this->cache('/about', ['entry:1']);
+        $this->cache('/untracked', []);
+
+        $response = $this->page([]);
+
+        $this->assertSame('cache-invalidation::Overview', $response['component']);
+        $this->assertEquals(['cached' => 2, 'tracked' => 1, 'untracked' => 1, 'tags' => 1, 'perPage' => 1], $response['props']['stats']);
+        $this->assertNull($response['props']['result']);
+    }
+
+    #[Test]
+    public function a_lookup_lists_what_saving_would_clear(): void
     {
         $this->cache('/about', ['global:footer']);
         $this->cache('/contact', ['global:footer']);
 
-        $html = $this->page(['q' => 'global:footer']);
+        $result = $this->page(['q' => 'global:footer'])['props']['result'];
 
-        $this->assertStringContainsString('Saving it clears 2 pages', $html);
-        $this->assertStringContainsString('/about', $html);
-        $this->assertStringContainsString('/contact', $html);
+        $this->assertSame('item', $result['type']);
+        $this->assertCount(2, $result['urls']);
     }
 
     #[Test]
-    public function the_page_explains_a_page_url(): void
+    public function a_page_url_lists_what_it_depends_on(): void
     {
         $this->cache('/about', ['entry:1', 'global:footer']);
 
-        $html = $this->page(['q' => '/about']);
+        $result = $this->page(['q' => '/about'])['props']['result'];
 
-        $this->assertStringContainsString('entry:1', $html);
-        $this->assertStringContainsString('global:footer', $html);
-        $this->assertStringContainsString('Cached', $html);
+        $this->assertSame('page', $result['type']);
+        $this->assertTrue($result['cached']);
+        $this->assertSame(['entry' => ['entry:1'], 'global' => ['global:footer']], $result['groups']);
     }
 
     #[Test]
     public function an_unresolvable_lookup_says_so_instead_of_failing(): void
     {
-        $this->assertStringContainsString('Could not resolve', $this->page(['q' => 'nonsense']));
+        $this->assertSame('unknown', $this->page(['q' => 'nonsense'])['props']['result']['type']);
     }
 
     #[Test]
-    public function what_was_typed_is_escaped(): void
+    public function an_unreachable_graph_is_reported_on_the_page(): void
     {
-        $html = $this->page(['q' => '"><script>alert(1)</script>']);
+        $graph = \Mockery::mock(\RoxDigital\CacheInvalidation\Graph\DependencyGraph::class);
+        $graph->shouldReceive('stats')->andThrow(new \RuntimeException('graph is down'));
+        $this->app->instance(\RoxDigital\CacheInvalidation\Graph\DependencyGraph::class, $graph);
 
-        $this->assertStringNotContainsString('<script>alert(1)</script>', $html);
+        $props = $this->page([])['props'];
+
+        $this->assertSame('graph is down', $props['error']);
+        $this->assertNull($props['stats']);
     }
 
     #[Test]
@@ -107,20 +124,18 @@ final class UtilityTest extends TestCase
     }
 
     /**
-     * The utility renders its Blade view into an Inertia page, so ask for the
-     * page the way the Control Panel does and read the HTML out of its props.
+     * The Inertia page object, asked for the way the Control Panel does.
      *
      * @param  array<string, string>  $query
+     * @return array{component: string, props: array<string, mixed>}
      */
-    private function page(array $query): string
+    private function page(array $query): array
     {
         $this->actingAs(User::make()->makeSuper()->save());
 
-        $response = $this->get(
-            Utility::find(ServiceProvider::UTILITY)->url().'?'.http_build_query($query),
+        return $this->get(
+            Utility::find(ServiceProvider::UTILITY)->url().($query ? '?'.http_build_query($query) : ''),
             ['X-Inertia' => 'true', 'X-Inertia-Version' => (string) Inertia::getVersion()],
-        )->assertOk();
-
-        return (string) $response->json('props.html');
+        )->assertOk()->json();
     }
 }

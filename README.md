@@ -161,6 +161,10 @@ have recorded dependencies, and one box looks things up:
 Entries, terms and assets also get a **Cache dependencies** action in their
 listings, which opens the page with that item already looked up.
 
+The page is built from Statamic's own UI components, so it follows the Control
+Panel's theme. Its assets are compiled and committed (`resources/dist`); after
+changing `resources/js`, rebuild with `npm install && npm run build`.
+
 Access is the `access cache-invalidation utility` permission, which super users
 have and other roles can be given in the usual way.
 

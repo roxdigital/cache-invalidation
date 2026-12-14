@@ -82,7 +82,10 @@ class ServiceProvider extends AddonServiceProvider
 
     protected $config = false;
 
-    protected $viewNamespace = 'cache-invalidation';
+    protected $vite = [
+        'input' => ['resources/js/addon.js'],
+        'publicDirectory' => 'resources/dist',
+    ];
 
     protected $commands = [
         AffectedCommand::class,
@@ -156,9 +159,9 @@ class ServiceProvider extends AddonServiceProvider
                 ->title(__('Cache dependencies'))
                 ->icon('layers-stacks')
                 ->description(__('See which pages depend on a piece of content, and what a save would clear.'))
-                ->view(
-                    'cache-invalidation::utility',
-                    fn (Request $request): array => ['data' => $this->app->make(Overview::class)->data($request->query('q'))],
+                ->inertia(
+                    'cache-invalidation::Overview',
+                    fn (Request $request): array => $this->app->make(Overview::class)->data($request->query('q')),
                 );
         });
     }
